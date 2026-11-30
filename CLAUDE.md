@@ -1,0 +1,79 @@
+# CLAUDE.md — 任务清单插件
+
+本文件供 AI 助手快速理解本仓库。开始前同时阅读 `README.md` 与宿主 [CLAUDE.md](https://github.com/moke2585/lifehub/blob/main/CLAUDE.md)。
+
+## 项目定位
+
+LifeHub 第一方任务清单插件，以独立 headless APK 分发。宿主渲染页面，插件通过 `ContentProvider` 提供 manifest、页面、action、data 与备份。
+
+- 插件 ID / APK 包名：`com.lifehub.plugin.memo`
+- Provider authority：`com.lifehub.plugin.memo.provider`
+- 版本 1.1.0（versionCode 1），数据 schema 1
+- 页面 4，action 13
+- 能力：`ui.action`、`storage.private`
+- APK 协议 v1（内联，不使用分片）
+
+## 模块与关键文件
+
+| 路径 | 作用 |
+|---|---|
+| `build.gradle.kts` | `:plugins:memo` 共享库 |
+| `src/main/java/com/lifehub/app/plugins/MemoPlugin.kt` | 模块入口、action/data handler、任务模型 |
+| `src/main/assets/plugins/com.lifehub.plugin.memo/manifest.json` | manifest、页面、快捷创建、小组件、搜索 |
+| `src/main/assets/plugins/com.lifehub.plugin.memo/pages/*.json` | 4 个声明式页面 |
+| `src/test/java/com/lifehub/app/plugins/MemoPluginTest.kt` | 27 项单元测试 |
+| `apk/build.gradle.kts` | `:plugins:memo-apk` application |
+| `apk/src/main/java/com/lifehub/plugin/memo/apk/MemoApkProvider.kt` | provider 方法分发 |
+| `apk/src/main/java/com/lifehub/plugin/memo/apk/MemoApkStorage.kt` | 插件自有 SQLite + 快照导入导出 |
+
+## 数据
+
+| 集合 | 内容 |
+|---|---|
+| `memos` | 任务、截止日期、优先级、图标、置顶 |
+| `memos_trash` | 30 天回收站 |
+
+APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交换 `PluginDataSnapshot`。宿主当前没有任务清单自动迁移器，旧内置任务数据通过**旧备份导入**（宿主 `PluginBackupManager` 的 `collections` → 快照桥接）迁移。
+
+## 构建与测试
+
+本仓库不能单独构建，需要与 `lifehub` 同级：
+
+```powershell
+cd ..\lifehub
+.\gradlew.bat :plugins:memo:testDebugUnitTest
+.\gradlew.bat :dev-harness:validatePlugins
+.\gradlew.bat :plugins:memo-apk:assembleDebug
+```
+
+产物：`apk/build/outputs/apk/debug/memo-apk-debug.apk`。
+
+## APK 运行
+
+- 协议 v1：`version` 显式返回 `1`，不使用分片。
+- 单次 Binder 上限 512 KiB；`MemoApkProvider.jsonBundle` 超限返回错误。
+- 任务数据通常很小；不要在 data 中返回全量回收站大字段。
+- 卸载 APK 会删除插件数据库；宿主不再保留入口，重新安装后需要从备份恢复。
+
+## 发布
+
+- `manifest.version` 与 `apk/build.gradle.kts` 的 `versionName` 一致。
+- 发布前提升 `versionCode`。
+- 推送 `v*` 标签运行 `.github/workflows/release.yml`；需要四个签名 Secrets。
+- 索引扫描 PR 合并后签名 `registry.json`。
+
+## 约定与陷阱
+
+- 修改任务字段时保持 `MemoPlugin` 与 `MemoApkStorage` 的快照 schema 一致。
+- 不要改变集合名 `memos` / `memos_trash`，除非提供迁移。
+- 日常任务倍率、置顶、回收站状态都在 payload 内，新增字段要兼容旧数据。
+- 不要把宿主 Compose 或市场逻辑引入本模块。
+- 协议 v1 不要使用分片；如需大响应，先升级协议并同步宿主。
+
+## 提交格式
+
+```text
+[feat]: 新增日常任务倍率
+[fix]: 修复回收站恢复后的排序
+[docs]: 更新 APK 安装说明
+```
