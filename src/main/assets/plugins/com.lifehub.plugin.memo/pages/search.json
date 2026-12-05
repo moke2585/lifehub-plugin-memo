@@ -15,18 +15,10 @@
       }
     },
     {
-      "type": "button",
-      "label": "搜索",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.memo.search"
-      }
-    },
-    {
       "type": "recordList",
       "sourceId": "memo_search",
       "emptyTitle": "输入关键词",
-      "emptyMessage": "搜索任务标题或正文。",
+      "emptyMessage": "搜索任务标题或正文，按键盘搜索键开始。",
       "emptyActionLabel": "返回任务清单",
       "emptyAction": {
         "type": "navigate",

@@ -4,14 +4,10 @@
   "title": "回收站",
   "nodes": [
     {
-      "type": "text",
-      "text": "删除的任务保留 30 天，到期自动清理。"
-    },
-    {
       "type": "recordList",
       "sourceId": "memo_trash",
       "emptyTitle": "回收站为空",
-      "emptyMessage": "左滑删除的任务会在这里保留 30 天。"
+      "emptyMessage": "左滑删除的任务会在这里保留 30 天，到期自动清理。"
     },
     {
       "type": "button",

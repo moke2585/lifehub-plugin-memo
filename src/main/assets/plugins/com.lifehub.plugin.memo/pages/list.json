@@ -42,6 +42,7 @@
     {
       "type": "button",
       "label": "添加任务",
+      "emphasis": "secondary",
       "action": {
         "type": "host",
         "actionId": "com.lifehub.plugin.memo.quick_add"
@@ -108,7 +109,7 @@
     },
     {
       "type": "text",
-      "text": "快速添加支持“今天/明天/周X/11月20日”和 p1–p5；左滑删除，右滑完成。"
+      "text": "左滑删除 · 右滑完成"
     },
     {
       "type": "recordList",

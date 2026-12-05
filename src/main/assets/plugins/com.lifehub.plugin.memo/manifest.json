@@ -22,22 +22,26 @@
     {
       "id": "list",
       "title": "任务清单",
-      "file": "pages/list.json"
+      "file": "pages/list.json",
+      "fileV2": "pages-v2/list.json"
     },
     {
       "id": "edit",
       "title": "任务编辑",
-      "file": "pages/edit.json"
+      "file": "pages/edit.json",
+      "fileV2": "pages-v2/edit.json"
     },
     {
       "id": "trash",
       "title": "回收站",
-      "file": "pages/trash.json"
+      "file": "pages/trash.json",
+      "fileV2": "pages-v2/trash.json"
     },
     {
       "id": "search",
       "title": "搜索任务",
-      "file": "pages/search.json"
+      "file": "pages/search.json",
+      "fileV2": "pages-v2/search.json"
     }
   ],
   "dataSchemaVersion": 1,
