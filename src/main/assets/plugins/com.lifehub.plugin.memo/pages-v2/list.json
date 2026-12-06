@@ -53,8 +53,10 @@
           }
         },
         {
-          "type": "tabs",
+          "type": "selector",
           "id": "filter",
+          "icon": "filter",
+          "label": "筛选",
           "options": [
             {
               "label": "全部",
