@@ -53,58 +53,63 @@
           }
         },
         {
-          "type": "selector",
-          "id": "filter",
-          "icon": "filter",
-          "label": "筛选",
-          "options": [
+          "type": "row",
+          "children": [
             {
-              "label": "全部",
-              "value": "all"
+              "type": "selector",
+              "id": "filter",
+              "icon": "filter",
+              "label": "筛选",
+              "options": [
+                {
+                  "label": "全部",
+                  "value": "all"
+                },
+                {
+                  "label": "今天",
+                  "value": "today"
+                },
+                {
+                  "label": "7 天内",
+                  "value": "week"
+                },
+                {
+                  "label": "已逾期",
+                  "value": "overdue"
+                },
+                {
+                  "label": "日常",
+                  "value": "daily"
+                }
+              ],
+              "defaultValue": "all",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.set_filter"
+              }
             },
             {
-              "label": "今天",
-              "value": "today"
-            },
-            {
-              "label": "7 天内",
-              "value": "week"
-            },
-            {
-              "label": "已逾期",
-              "value": "overdue"
-            },
-            {
-              "label": "日常",
-              "value": "daily"
+              "type": "selector",
+              "id": "sort",
+              "icon": "sort",
+              "label": "排序",
+              "options": [
+                {
+                  "label": "紧急程度",
+                  "value": "urgency"
+                },
+                {
+                  "label": "最近",
+                  "value": "recent"
+                }
+              ],
+              "defaultValue": "urgency",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.set_sort"
+              }
             }
-          ],
-          "defaultValue": "all",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.memo.set_filter"
-          }
-        },
-        {
-          "type": "selector",
-          "id": "sort",
-          "icon": "sort",
-          "label": "排序",
-          "options": [
-            {
-              "label": "紧急程度",
-              "value": "urgency"
-            },
-            {
-              "label": "最近",
-              "value": "recent"
-            }
-          ],
-          "defaultValue": "urgency",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.memo.set_sort"
-          }
+          ]
         },
         {
           "type": "text",
