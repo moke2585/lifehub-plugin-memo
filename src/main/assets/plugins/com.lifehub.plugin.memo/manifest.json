@@ -1,7 +1,7 @@
 {
   "pluginId": "com.lifehub.plugin.memo",
   "name": "任务清单",
-  "version": "1.2.0",
+  "version": "1.2.2",
   "description": "管理任务截止日期与优先级，自动计算紧急指数，支持完成、回收站和日常任务倍率。",
   "publisher": "LifeHub",
   "icon": "memo",
@@ -68,5 +68,18 @@
   ],
   "search": {
     "sourceId": "memo_search"
-  }
+  },
+  "aiTools": [
+    {
+      "name": "search_memos",
+      "description": "按关键词搜索任务标题和正文，返回匹配的任务摘要",
+      "riskLevel": "read_only"
+    },
+    {
+      "name": "add_memo",
+      "description": "新建一条任务，可指定正文、优先级与截止日期",
+      "riskLevel": "mutate"
+    }
+  ],
+  "aiToolsFile": "ai_tools.json"
 }

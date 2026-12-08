@@ -8,6 +8,11 @@ import com.lifehub.pluginapi.PluginAction
 import com.lifehub.pluginapi.PluginActionContext
 import com.lifehub.pluginapi.PluginActionHandler
 import com.lifehub.pluginapi.PluginActionResult
+import com.lifehub.pluginapi.PluginAiToolCallRequest
+import com.lifehub.pluginapi.PluginAiToolCallResponse
+import com.lifehub.pluginapi.PluginAiToolErrorCodes
+import com.lifehub.pluginapi.PluginAiToolErrorPayload
+import com.lifehub.pluginapi.PluginAiToolResultPayload
 import com.lifehub.pluginapi.PluginConfirmDialog
 import com.lifehub.pluginapi.PluginDataAction
 import com.lifehub.pluginapi.PluginDataItem
@@ -22,6 +27,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -95,6 +106,9 @@ object MemoPlugin : PluginModule {
     const val SORT_URGENCY: String = "urgency"
     const val SORT_RECENT: String = "recent"
 
+    const val AI_TOOL_SEARCH_MEMOS: String = "search_memos"
+    const val AI_TOOL_ADD_MEMO: String = "add_memo"
+
     const val FILTER_ALL: String = "all"
     const val FILTER_TODAY: String = "today"
     const val FILTER_WEEK: String = "week"
@@ -127,6 +141,12 @@ object MemoPlugin : PluginModule {
 
     private const val MAX_BODY_LENGTH = 5_000
     private const val PREVIEW_LENGTH = 60
+    private const val AI_QUERY_MAX_LENGTH = 100
+    private const val AI_LIMIT_DEFAULT = 10
+    private const val AI_LIMIT_MAX = 20
+    private const val AI_BODY_PREVIEW_LENGTH = 200
+    private const val AI_RECEIPT_COLLECTION = "ai_receipts"
+    private const val AI_RECEIPT_TTL_MILLIS = 24L * 60 * 60 * 1000
     private const val DAY_MILLIS = 24L * 60 * 60 * 1000
     private const val TRASH_RETENTION_MILLIS = TRASH_RETENTION_DAYS * DAY_MILLIS
 
@@ -184,6 +204,235 @@ object MemoPlugin : PluginModule {
             searchAll(context)
         },
     )
+
+    /**
+     * 执行 AI 工具调用。宿主已完成授权与 schema 校验，这里再做一次业务范围检查。
+     *
+     * `search_memos` 是只读工具，不要求 confirmed；结果只返回任务摘要，不回传完整正文。
+     */
+    fun executeAiTool(
+        request: PluginAiToolCallRequest,
+        storage: PluginStorage?,
+    ): PluginAiToolCallResponse = when (request.tool) {
+        AI_TOOL_SEARCH_MEMOS -> searchMemosForAi(request, storage)
+        AI_TOOL_ADD_MEMO -> addMemoForAi(request, storage)
+        else -> aiToolError(
+            PluginAiToolErrorCodes.TOOL_NOT_FOUND,
+            "未知 AI 工具：${request.tool}",
+        )
+    }
+
+    private fun searchMemosForAi(
+        request: PluginAiToolCallRequest,
+        storage: PluginStorage?,
+    ): PluginAiToolCallResponse {
+        if (storage == null) {
+            return aiToolError(PluginAiToolErrorCodes.DENIED, "插件未获得私有存储授权")
+        }
+        val query = request.arguments["query"].stringValue()?.trim().orEmpty()
+        if (query.isBlank()) {
+            return aiToolError(PluginAiToolErrorCodes.INVALID_ARGUMENTS, "query 不能为空")
+        }
+        if (query.length > AI_QUERY_MAX_LENGTH) {
+            return aiToolError(
+                PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                "query 最多 $AI_QUERY_MAX_LENGTH 个字",
+            )
+        }
+        val limit = request.arguments["limit"].intValue() ?: AI_LIMIT_DEFAULT
+        if (limit !in 1..AI_LIMIT_MAX) {
+            return aiToolError(
+                PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                "limit 必须在 1..$AI_LIMIT_MAX 之间",
+            )
+        }
+
+        val matches = storage.readAllRecords(COLLECTION)
+            .mapNotNull { record ->
+                runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrNull()
+            }
+            .filter { memo ->
+                memo.title.contains(query, ignoreCase = true) ||
+                    memo.body.contains(query, ignoreCase = true)
+            }
+            .sortedByDescending { it.updatedAt }
+        val items = matches.take(limit)
+        val data = buildJsonObject {
+            put("total", matches.size)
+            put("count", items.size)
+            put(
+                "items",
+                buildJsonArray {
+                    items.forEach { memo ->
+                        add(
+                            buildJsonObject {
+                                put("id", memo.id)
+                                put("title", memo.title.take(100))
+                                if (memo.body.isNotBlank()) {
+                                    put("body", memo.body.take(AI_BODY_PREVIEW_LENGTH))
+                                }
+                                put("priority", memo.priority)
+                                put("completed", memo.completedAt != null)
+                                memo.deadline?.takeIf { it.isNotBlank() }?.let { put("deadline", it) }
+                            },
+                        )
+                    }
+                },
+            )
+        }
+        val summary = if (matches.isEmpty()) {
+            "没有找到与「$query」相关的任务"
+        } else {
+            buildString {
+                append("找到 ${matches.size} 条与「$query」相关的任务")
+                if (matches.size > items.size) append("，展示前 ${items.size} 条")
+            }
+        }
+        return PluginAiToolCallResponse(
+            ok = true,
+            result = PluginAiToolResultPayload(
+                summary = summary,
+                data = data,
+                truncated = matches.size > items.size,
+            ),
+        )
+    }
+
+    private fun addMemoForAi(
+        request: PluginAiToolCallRequest,
+        storage: PluginStorage?,
+    ): PluginAiToolCallResponse {
+        if (storage == null) {
+            return aiToolError(PluginAiToolErrorCodes.DENIED, "插件未获得私有存储授权")
+        }
+        if (!request.confirmed) {
+            return aiToolError(
+                PluginAiToolErrorCodes.CONFIRMATION_REQUIRED,
+                "写操作需要用户确认",
+            )
+        }
+        readAiToolReceipt(storage, request.requestId)?.let { return it }
+
+        val title = request.arguments["title"].stringValue()?.trim().orEmpty()
+        if (title.isBlank()) {
+            return aiToolError(PluginAiToolErrorCodes.INVALID_ARGUMENTS, "title 不能为空")
+        }
+        if (title.length > 100) {
+            return aiToolError(PluginAiToolErrorCodes.INVALID_ARGUMENTS, "title 最多 100 个字")
+        }
+        val body = request.arguments["body"].stringValue().orEmpty()
+        if (body.length > MAX_BODY_LENGTH) {
+            return aiToolError(
+                PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                "body 最多 $MAX_BODY_LENGTH 个字",
+            )
+        }
+        val priority = request.arguments["priority"].intValue() ?: DEFAULT_PRIORITY
+        if (priority !in 1..5) {
+            return aiToolError(
+                PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                "priority 必须在 1..5 之间",
+            )
+        }
+        val deadline = request.arguments["deadline"].stringValue()?.trim().orEmpty()
+        if (deadline.isNotBlank()) {
+            runCatching { LocalDate.parse(deadline) }.getOrElse {
+                return aiToolError(
+                    PluginAiToolErrorCodes.INVALID_ARGUMENTS,
+                    "deadline 必须为 YYYY-MM-DD 格式",
+                )
+            }
+        }
+
+        val now = System.currentTimeMillis()
+        val memo = MemoEntry(
+            id = UUID.randomUUID().toString(),
+            title = title,
+            body = body,
+            priority = priority,
+            deadline = deadline.ifBlank { null },
+            multiplier = 0,
+            completedAt = null,
+            createdAt = now,
+            updatedAt = now,
+        )
+        return try {
+            storage.insert(COLLECTION, json.encodeToString(memo), memo.id)
+            val response = PluginAiToolCallResponse(
+                ok = true,
+                result = PluginAiToolResultPayload(
+                    summary = "已添加任务「$title」",
+                    data = buildJsonObject {
+                        put("id", memo.id)
+                        put("title", memo.title)
+                        put("priority", memo.priority)
+                        memo.deadline?.let { put("deadline", it) }
+                    },
+                ),
+                refreshSourceIds = listOf(SOURCE_ENTRIES, SOURCE_SUMMARY),
+            )
+            writeAiToolReceipt(storage, request.requestId, response)
+            response
+        } catch (_: Exception) {
+            aiToolError(PluginAiToolErrorCodes.INTERNAL_ERROR, "添加任务失败")
+        }
+    }
+
+    /** 写工具按 requestId 返回 24 小时内的同一结果，避免模型重试造成重复写入。 */
+    private fun readAiToolReceipt(
+        storage: PluginStorage,
+        requestId: String,
+    ): PluginAiToolCallResponse? {
+        val record = storage.get(AI_RECEIPT_COLLECTION, requestId) ?: return null
+        val receipt = runCatching {
+            json.decodeFromString<AiToolReceipt>(record.payload)
+        }.getOrNull() ?: return null
+        if (System.currentTimeMillis() - receipt.createdAt > AI_RECEIPT_TTL_MILLIS) {
+            storage.delete(AI_RECEIPT_COLLECTION, requestId)
+            return null
+        }
+        return runCatching {
+            json.decodeFromString<PluginAiToolCallResponse>(receipt.responseJson)
+        }.getOrNull()
+    }
+
+    private fun writeAiToolReceipt(
+        storage: PluginStorage,
+        requestId: String,
+        response: PluginAiToolCallResponse,
+    ) {
+        val payload = json.encodeToString(
+            AiToolReceipt(
+                createdAt = System.currentTimeMillis(),
+                responseJson = json.encodeToString(response),
+            ),
+        )
+        runCatching {
+            if (storage.get(AI_RECEIPT_COLLECTION, requestId) == null) {
+                storage.insert(AI_RECEIPT_COLLECTION, payload, requestId)
+            } else {
+                storage.update(AI_RECEIPT_COLLECTION, requestId, payload)
+            }
+        }
+    }
+
+    @Serializable
+    private data class AiToolReceipt(
+        val createdAt: Long,
+        val responseJson: String,
+    )
+
+    private fun aiToolError(code: String, message: String): PluginAiToolCallResponse =
+        PluginAiToolCallResponse(
+            ok = false,
+            error = PluginAiToolErrorPayload(code = code, message = message),
+        )
+
+    private fun JsonElement?.stringValue(): String? =
+        (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private fun JsonElement?.intValue(): Int? =
+        (this as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
 
     private fun save(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
