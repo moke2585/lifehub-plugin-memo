@@ -8,6 +8,7 @@ import com.lifehub.pluginapi.PluginActionContext
 import com.lifehub.pluginapi.PluginActionRequest
 import com.lifehub.pluginapi.PluginActionResult
 import com.lifehub.pluginapi.PluginDataResult
+import com.lifehub.pluginapi.PluginDataTone
 import com.lifehub.pluginapi.PluginPageDataContext
 import com.lifehub.pluginapi.PluginPageDataRequest
 import kotlinx.serialization.decodeFromString
@@ -20,6 +21,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters
 import kotlin.math.ln
 
 class MemoPluginTest {
@@ -46,7 +48,7 @@ class MemoPluginTest {
         val item = loadItems().items.single()
         assertEquals("📝", item.leadingText)
         assertTrue(item.roomy)
-        assertEquals(4, item.titleMaxLines)
+        assertEquals(2, item.titleMaxLines)
         assertTrue(item.subtitle.contains("截止"))
         val edit = item.actions.first().action as PluginAction.Navigate
         assertEquals("5", edit.params["priority"])
@@ -60,7 +62,9 @@ class MemoPluginTest {
 
         val item = loadItems().items.single()
         assertFalse(item.completed)
-        assertTrue(item.subtitle.contains("已逾期"))
+        assertEquals("已逾期", item.groupTitle)
+        assertTrue(item.trailing.contains("逾期"))
+        assertEquals(PluginDataTone.NEGATIVE, item.tone)
 
         val overdue = loadItems(mapOf("filter" to MemoPlugin.FILTER_OVERDUE)).items
         assertEquals(1, overdue.size)
@@ -369,7 +373,7 @@ class MemoPluginTest {
         val today = LocalDate.of(2026, 11, 13)
 
         val tomorrow = MemoPlugin.parseQuickAdd("明天 18:00 交报告 p5", today)!!
-        assertEquals("交报告", tomorrow.title)
+        assertEquals("交报告 18:00", tomorrow.title)
         assertEquals(today.plusDays(1), tomorrow.deadline)
         assertEquals(5, tomorrow.priority)
 
@@ -387,6 +391,74 @@ class MemoPluginTest {
     }
 
     @Test
+    fun parsesRelativeDateTokens() {
+        val today = LocalDate.of(2026, 11, 13)
+
+        assertEquals(today.plusDays(3), MemoPlugin.parseQuickAdd("大后天 体检", today)!!.deadline)
+        assertEquals(today.plusDays(5), MemoPlugin.parseQuickAdd("5天后 复查", today)!!.deadline)
+        assertEquals(
+            DayOfWeek.SATURDAY,
+            MemoPlugin.parseQuickAdd("周末 爬山", today)!!.deadline?.dayOfWeek,
+        )
+        assertEquals(
+            today.with(TemporalAdjusters.lastDayOfMonth()),
+            MemoPlugin.parseQuickAdd("月底 交房租", today)!!.deadline,
+        )
+
+        val daily = MemoPlugin.parseQuickAdd("日常 喝水", today)!!
+        assertNull(daily.deadline)
+        assertEquals("喝水", daily.title)
+
+        // 显式「日常」覆盖解析出的日期。
+        val forced = MemoPlugin.parseQuickAdd("日常 明天 开会", today)!!
+        assertNull(forced.deadline)
+        assertEquals("开会", forced.title)
+    }
+
+    @Test
+    fun quickAddDefaultsToTodayInTodayFilter() {
+        val today = LocalDate.now()
+
+        val inToday = handle(
+            MemoPlugin.ACTION_QUICK_ADD,
+            mapOf("quick" to "写周报", "filter" to MemoPlugin.FILTER_TODAY),
+        )
+        assertTrue(inToday is PluginActionResult.Refresh)
+        assertTrue((inToday as PluginActionResult.Refresh).message.orEmpty().contains("今天截止"))
+        val todayMemo = storage.list("memos")
+            .map { Json.decodeFromString<MemoEntry>(it.payload) }
+            .first { it.title == "写周报" }
+        assertEquals(today.toString(), todayMemo.deadline)
+
+        handle(
+            MemoPlugin.ACTION_QUICK_ADD,
+            mapOf("quick" to "喝水", "filter" to MemoPlugin.FILTER_ALL),
+        )
+        val dailyMemo = storage.list("memos")
+            .map { Json.decodeFromString<MemoEntry>(it.payload) }
+            .first { it.title == "喝水" }
+        assertNull(dailyMemo.deadline)
+    }
+
+    @Test
+    fun groupsTasksByTimeBucket() {
+        val today = LocalDate.now()
+        save(title = "逾期", deadline = today.minusDays(2).toString())
+        save(title = "今天", deadline = today.toString())
+        save(title = "本周", deadline = today.plusDays(3).toString())
+        save(title = "以后", deadline = today.plusDays(20).toString())
+        save(title = "日常")
+
+        val items = loadItems().items
+
+        assertEquals(
+            listOf("已逾期", "今天", "本周", "以后", "日常"),
+            items.map { it.groupTitle },
+        )
+        assertEquals(listOf("逾期", "今天", "本周", "以后", "日常"), items.map { it.title })
+    }
+
+    @Test
     fun quickAddCreatesTaskAndSupportsUndo() {
         val result = handle(
             MemoPlugin.ACTION_QUICK_ADD,
@@ -400,7 +472,7 @@ class MemoPluginTest {
         assertEquals(1, storage.count("memos"))
 
         val memo = Json.decodeFromString<MemoEntry>(storage.list("memos").single().payload)
-        assertEquals("交报告", memo.title)
+        assertEquals("交报告 18:00", memo.title)
         assertEquals(LocalDate.now().plusDays(1).toString(), memo.deadline)
         assertEquals(5, memo.priority)
 

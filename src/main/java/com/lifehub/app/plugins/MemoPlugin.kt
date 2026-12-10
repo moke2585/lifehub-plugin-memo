@@ -140,6 +140,8 @@ object MemoPlugin : PluginModule {
     const val ACTION_EMPTY_TRASH: String = "$PLUGIN_ID.empty_trash"
 
     private const val MAX_BODY_LENGTH = 5_000
+    /** 快速添加输入上限：解析前的原文长度，防止超长粘贴。 */
+    private const val MAX_QUICK_LENGTH = 200
     private const val PREVIEW_LENGTH = 60
     private const val AI_QUERY_MAX_LENGTH = 100
     private const val AI_LIMIT_DEFAULT = 10
@@ -520,14 +522,23 @@ object MemoPlugin : PluginModule {
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val today = LocalDate.now()
         val raw = context.request.params["quick"].orEmpty()
+        if (raw.length > MAX_QUICK_LENGTH) {
+            return PluginActionResult.Failure("任务内容最多 $MAX_QUICK_LENGTH 个字")
+        }
         val parsed = parseQuickAdd(raw, today)
             ?: return PluginActionResult.Failure("请输入任务内容")
+        val filter = normalizeFilter(context.request.params["filter"])
+        // 没写日期时按当前筛选给默认值：在「今天」「7 天内」视图里新增的任务默认今天截止，其余保持日常任务。
+        val deadline = parsed.deadline ?: when (filter) {
+            FILTER_TODAY, FILTER_WEEK -> today
+            else -> null
+        }
         val now = System.currentTimeMillis()
         val memo = MemoEntry(
             id = UUID.randomUUID().toString(),
             title = parsed.title,
             priority = parsed.priority,
-            deadline = parsed.deadline?.toString(),
+            deadline = deadline?.toString(),
             // 逾期任务保留为未完成，交由用户在列表中显式完成或删除。
             completedAt = null,
             createdAt = now,
@@ -536,7 +547,7 @@ object MemoPlugin : PluginModule {
         return runCatching {
             storage.insert(COLLECTION, json.encodeToString(memo), memo.id)
             PluginActionResult.Refresh(
-                message = "已添加任务",
+                message = quickAddMessage(memo.title, deadline, today, parsed.priority),
                 undoLabel = "撤销",
                 undoAction = PluginAction.Host(ACTION_DISCARD, mapOf("id" to memo.id)),
                 clearInputIds = listOf("quick"),
@@ -544,6 +555,27 @@ object MemoPlugin : PluginModule {
         }.getOrElse { error ->
             PluginActionResult.Failure("添加失败：${error.message ?: "未知错误"}")
         }
+    }
+
+    /** 添加成功后的提示：把解析出的截止日期与优先级回显给用户，方便确认理解是否正确。 */
+    private fun quickAddMessage(
+        title: String,
+        deadline: LocalDate?,
+        today: LocalDate,
+        priority: Int,
+    ): String = buildString {
+        append("已添加「")
+        append(title)
+        append("」")
+        append(
+            when {
+                deadline == null -> " · 日常任务"
+                deadline == today -> " · 今天截止"
+                deadline == today.plusDays(1) -> " · 明天截止"
+                else -> " · ${deadline.format(monthDayFormatter)}截止"
+            },
+        )
+        if (priority != DEFAULT_PRIORITY) append(" · 优先级 $priority")
     }
 
     private fun discard(context: PluginActionContext): PluginActionResult {
@@ -754,10 +786,11 @@ object MemoPlugin : PluginModule {
         val sort = normalizeSort(context.request.params["sort"])
         val filter = normalizeFilter(context.request.params["filter"])
 
-        val tasks = storage.readAllRecords(COLLECTION)
+        val allTasks = storage.readAllRecords(COLLECTION)
             .mapNotNull { record ->
                 runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrNull()
             }
+        val tasks = allTasks
             .filter { memo -> matchesFilter(memo, filter, today) }
             .filter { memo ->
                 query.isBlank() ||
@@ -765,14 +798,7 @@ object MemoPlugin : PluginModule {
                     memo.body.contains(query, ignoreCase = true)
             }
 
-        val orderedTasks = sortTasks(tasks, sort, today).let { sorted ->
-            if (filter == FILTER_TODAY) {
-                sorted.sortedBy { taskGroupRank(it, today) }
-            } else {
-                sorted
-            }
-        }
-        val items = orderedTasks
+        val items = orderForDisplay(tasks, sort, today)
             .take(PluginDataLimits.MAX_ITEMS)
             .map { toDataItem(it, sort, today, filter) }
         return PluginDataResult(
@@ -792,11 +818,45 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun taskGroupRank(memo: MemoEntry, today: LocalDate): Int = when {
-        memo.completedAt != null -> 3
-        memo.deadlineDate == today -> 0
-        memo.isDaily -> 1
-        else -> 2
+    /**
+     * 展示顺序：已完成沉底；紧急度排序时置顶优先；其余按时间分组（逾期 / 今天 / 本周 / 以后 / 日常），
+     * 组内沿用 [sortTasks] 的排序，保证分组标题连续出现、不重复。
+     */
+    private fun orderForDisplay(
+        tasks: List<MemoEntry>,
+        sort: String,
+        today: LocalDate,
+    ): List<MemoEntry> {
+        val sorted = sortTasks(tasks, sort, today)
+        return sorted.sortedWith(
+            compareBy<MemoEntry> { if (it.completedAt != null) 1 else 0 }
+                .thenBy { if (sort != SORT_RECENT && it.pinned && it.completedAt == null) 0 else 1 }
+                .thenBy { bucketRank(it, today) },
+        )
+    }
+
+    private fun bucketRank(memo: MemoEntry, today: LocalDate): Int {
+        if (memo.completedAt != null) return 5
+        val deadline = memo.deadlineDate ?: return 4
+        val days = ChronoUnit.DAYS.between(today, deadline)
+        return when {
+            days < 0 -> 0
+            days == 0L -> 1
+            days <= 7 -> 2
+            else -> 3
+        }
+    }
+
+    private fun bucketTitle(memo: MemoEntry, sort: String, today: LocalDate): String {
+        if (memo.completedAt != null) return "已完成"
+        if (sort != SORT_RECENT && memo.pinned) return "置顶"
+        return when (bucketRank(memo, today)) {
+            0 -> "已逾期"
+            1 -> "今天"
+            2 -> "本周"
+            3 -> "以后"
+            else -> "日常"
+        }
     }
 
     private fun searchAll(context: PluginPageDataContext): PluginDataResult {
@@ -962,9 +1022,7 @@ object MemoPlugin : PluginModule {
             deadline == null && memo.multiplier > 0 -> "日常任务 · 倍率 ×${memo.multiplier + 1}"
             deadline == null -> "日常任务"
             completed -> "截止 ${deadline.format(monthDayFormatter)} · 已完成"
-            days != null && days < 0 -> "截止 ${deadline.format(monthDayFormatter)} · 已逾期 ${-days} 天"
-            days == 0L -> "截止 ${deadline.format(monthDayFormatter)} · 今天截止"
-            else -> "截止 ${deadline.format(monthDayFormatter)} · 还剩 $days 天"
+            else -> "截止 ${deadline.format(monthDayFormatter)}"
         }
         val preview = memo.body.replace('\n', ' ').trim()
         val subtitle = buildString {
@@ -979,6 +1037,24 @@ object MemoPlugin : PluginModule {
                     },
                 )
             }
+        }
+        // 右侧只放相对时间，一眼扫出「还剩几天」；绝对日期留在副标题里。
+        val trailing = when {
+            completed -> ""
+            deadline == null -> if (memo.multiplier > 0) "×${memo.multiplier + 1}" else ""
+            days == null -> ""
+            days < 0 -> "逾期 ${-days} 天"
+            days == 0L -> "今天"
+            days == 1L -> "明天"
+            days <= 7 -> "${days} 天后"
+            else -> deadline.format(monthDayFormatter)
+        }
+        // 逾期与今天到期用负色提醒；日常任务用正色与截止任务区分开。
+        val tone = when {
+            completed -> PluginDataTone.NEUTRAL
+            deadline == null -> PluginDataTone.POSITIVE
+            days != null && days <= 0 -> PluginDataTone.NEGATIVE
+            else -> PluginDataTone.NEUTRAL
         }
 
         val editParams = buildMap {
@@ -1022,22 +1098,12 @@ object MemoPlugin : PluginModule {
             id = memo.id,
             title = memo.title,
             subtitle = subtitle,
-            trailing = "",
+            trailing = trailing,
             leadingText = memo.emoji.ifBlank { DEFAULT_EMOJI },
-            groupTitle = when {
-                completed -> "已完成"
-                filter == FILTER_TODAY && memo.deadlineDate == today -> "今天"
-                filter == FILTER_TODAY && memo.isDaily -> "日常"
-                sort != SORT_RECENT && memo.pinned -> "置顶"
-                else -> "进行中"
-            },
-            tone = if (!completed && deadline != null && days != null && days <= 1) {
-                PluginDataTone.NEGATIVE
-            } else {
-                PluginDataTone.NEUTRAL
-            },
+            groupTitle = bucketTitle(memo, sort, today),
+            tone = tone,
             completed = completed,
-            titleMaxLines = 4,
+            titleMaxLines = 2,
             subtitleMaxLines = 2,
             footer = if (completed) "" else urgencyLabel(memo, today),
             roomy = true,
@@ -1151,17 +1217,47 @@ object MemoPlugin : PluginModule {
             text = text.removeRange(match.range).trim()
         }
 
+        // 时间不是任务字段，但「18:00」是用户写下的信息：先摘出来避免干扰日期解析，最后原样放回标题。
         val timeRegex = Regex("""\b\d{1,2}:\d{2}\b|\d{1,2}[点时](\d{1,2}分?)?""")
+        val timeTokens = timeRegex.findAll(text).map { it.value }.toList()
         text = text.replace(timeRegex, " ").replace(Regex("\\s+"), " ").trim()
 
         var deadline: LocalDate? = null
-        Regex("^(今天|今日|明天|明日|后天)").find(text)?.let { match ->
+        var forcedDaily = false
+        Regex("^(?:日常|每天|每日)(?=\\s|$)").find(text)?.let { match ->
+            forcedDaily = true
+            text = text.removeRange(match.range).trim()
+        }
+
+        Regex("^(今天|今日|明天|明日|后天|大后天)").find(text)?.let { match ->
             deadline = when (match.value) {
                 "今天", "今日" -> today
                 "明天", "明日" -> today.plusDays(1)
-                else -> today.plusDays(2)
+                "后天" -> today.plusDays(2)
+                else -> today.plusDays(3)
             }
             text = text.removeRange(match.range).trim()
+        }
+
+        if (deadline == null) {
+            Regex("""^(\d{1,3})\s*天后""").find(text)?.let { match ->
+                deadline = today.plusDays(match.groupValues[1].toLong())
+                text = text.removeRange(match.range).trim()
+            }
+        }
+
+        if (deadline == null) {
+            Regex("^(?:本)?周末").find(text)?.let { match ->
+                deadline = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
+                text = text.removeRange(match.range).trim()
+            }
+        }
+
+        if (deadline == null) {
+            Regex("^(?:本)?(?:月底|月末)").find(text)?.let { match ->
+                deadline = today.with(TemporalAdjusters.lastDayOfMonth())
+                text = text.removeRange(match.range).trim()
+            }
         }
 
         if (deadline == null) {
@@ -1225,9 +1321,21 @@ object MemoPlugin : PluginModule {
             }
         }
 
-        val title = text.replace(Regex("\\s+"), " ").trim().take(100)
+        val cleaned = text.replace(Regex("\\s+"), " ").trim()
+        val title = buildString {
+            append(cleaned)
+            if (timeTokens.isNotEmpty()) {
+                if (isNotEmpty()) append(' ')
+                append(timeTokens.joinToString(" "))
+            }
+        }.take(100)
         if (title.isBlank()) return null
-        return QuickAddResult(title = title, deadline = deadline, priority = priority)
+        // 显式写了「日常」时忽略解析出的日期，保持为日常任务。
+        return QuickAddResult(
+            title = title,
+            deadline = if (forcedDaily) null else deadline,
+            priority = priority,
+        )
     }
 
     private fun parseDayOfWeek(value: String): DayOfWeek? = when (value) {
