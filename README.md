@@ -7,7 +7,7 @@
 | 插件 ID | `com.lifehub.plugin.memo` |
 | APK 包名 | `com.lifehub.plugin.memo` |
 | Provider authority | `com.lifehub.plugin.memo.provider` |
-| 版本 | 1.1.0（versionCode 1） |
+| 版本 | 1.2.2（versionCode 5） |
 | 插件 SDK | 1（`minHostVersion=1`） |
 | 数据 schema | 1 |
 | 页面 | 4 |
@@ -18,10 +18,11 @@
 
 - 任务：标题、正文、截止日期（年月日滚轮）、1–5 级优先级、40 个 Emoji 图标、置顶。
 - 紧急指数与排序：按优先级与剩余时间计算，支持紧急/最近排序与置顶分组。
+- 列表分组：按 置顶 / 已逾期 / 今天 / 本周 / 以后 / 日常 / 已完成 分组，右侧显示相对时间（逾期 N 天、今天、明天、N 天后）；绝对日期在副标题。
 - 完成与回收站：滑动完成/删除、撤销、30 天回收站、恢复与永久删除。
 - 日常任务倍率：点击 emoji 独立累加当日倍数。
-- 快速添加：解析“明天 18:00 交报告 p5”式输入中的日期与 p1–p5。
-- 搜索与筛选：全部/今天/7 天内/已逾期/日常，独立搜索页。
+- 快速添加：解析“明天 18:00 交报告 p5”式输入，支持 今天/明天/后天/大后天、N天后、周X/下周X、周末、月底、YYYY-MM-DD、M月D日、M-D 与 p1–p5；时间文本保留在标题中，「日常」前缀强制为日常任务；未写日期时按当前筛选给默认值（今天、7 天内视图默认今天截止）；添加后回显解析结果并支持撤销。
+- 搜索与筛选：全部/今天/7 天内/已逾期/日常 与 紧急程度/最近（同一行两个下拉选择器），独立搜索页。
 - 宿主集成：主页小组件“今日任务”、全局搜索数据源 `memo_search`。
 
 ## 页面
@@ -52,8 +53,12 @@ lifehub-plugin-memo/
 ├── src/main/java/com/lifehub/app/plugins/MemoPlugin.kt
 ├── src/main/assets/plugins/com.lifehub.plugin.memo/
 │   ├── manifest.json
-│   └── pages/*.json
-├── src/test/java/com/lifehub/app/plugins/MemoPluginTest.kt
+│   ├── ai_tools.json
+│   ├── pages-v2/*.json               # v2 源文件（唯一手写来源）
+│   └── pages/*.json                  # 由宿主 tools/generate_v1_pages.py 生成
+├── src/test/java/com/lifehub/app/plugins/
+│   ├── MemoPluginTest.kt
+│   └── MemoAiToolTest.kt
 └── apk/                             # :plugins:memo-apk，headless APK
     ├── build.gradle.kts
     └── src/main/
@@ -72,7 +77,7 @@ lifehub-plugin-memo/
 ```powershell
 cd ..\lifehub
 
-# 插件单元测试（27 项）
+# 插件单元测试（42 项：MemoPluginTest 31 + MemoAiToolTest 11）
 .\gradlew.bat :plugins:memo:testDebugUnitTest
 
 # 插件包校验
@@ -104,7 +109,7 @@ adb install -r lifehub-plugin-memo\apk\build\outputs\apk\debug\memo-apk-debug.ap
 
 推送 `v*` 标签（或手动触发）运行 [.github/workflows/release.yml](.github/workflows/release.yml)：
 
-1. 检出宿主 `main` 与 ledger/travel 到同级构建目录；
+1. 检出宿主 `main` 与 ledger/travel 到同级构建目录（宿主 `settings.gradle.kts` 引入新插件仓库后，需要同步在这里检出对应仓库）；
 2. 校验标签、`apk/build.gradle.kts` 的 `versionName` 与 manifest 的 `version` 一致；
 3. 使用与宿主相同的签名配置构建 `:plugins:memo-apk:assembleRelease`；
 4. 用 `apksigner` 验签，生成 `plugin-release.json`；
