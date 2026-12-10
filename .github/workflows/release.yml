@@ -51,6 +51,13 @@ jobs:
           token: ${{ secrets.LIFEHUB_PLUGIN_REPOS_TOKEN || github.token }}
           path: build-src/travel
 
+      - name: Checkout lunasprout plugin repository
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/lifehub-plugin-lunasprout
+          token: ${{ secrets.LIFEHUB_PLUGIN_REPOS_TOKEN || github.token }}
+          path: build-src/lunasprout
+
       - name: Arrange sibling build tree
         run: |
           mkdir -p "$BUILD_ROOT/lifehub-plugin-memo"
@@ -58,6 +65,7 @@ jobs:
           mv build-src/lifehub "$BUILD_ROOT/lifehub"
           mv build-src/ledger "$BUILD_ROOT/lifehub-plugin-ledger"
           mv build-src/travel "$BUILD_ROOT/lifehub-plugin-travel"
+          mv build-src/lunasprout "$BUILD_ROOT/lifehub-plugin-lunasprout"
           chmod +x "$BUILD_ROOT/lifehub/gradlew"
 
       - uses: actions/setup-java@v6
