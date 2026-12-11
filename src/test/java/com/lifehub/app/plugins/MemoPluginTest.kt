@@ -20,7 +20,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.ln
 
@@ -538,6 +541,245 @@ class MemoPluginTest {
         assertEquals(0, storage.count("memos_trash"))
     }
 
+    @Test
+    fun reminderActionsUpdateIndividualFieldsAndSchedule() {
+        assertTrue(
+            handle(MemoPlugin.ACTION_SET_REMINDER_ENABLED, mapOf("remindEnabled" to "true")) is
+                PluginActionResult.Refresh,
+        )
+        assertTrue(
+            handle(MemoPlugin.ACTION_SET_REMINDER_TIME, mapOf("remindTime" to "08:30")) is
+                PluginActionResult.Refresh,
+        )
+        assertTrue(
+            handle(MemoPlugin.ACTION_SET_REMINDER_MODE, mapOf("remindMode" to REMINDER_MODE_TOP_N)) is
+                PluginActionResult.Refresh,
+        )
+        assertTrue(
+            handle(MemoPlugin.ACTION_SET_REMINDER_TOP_N, mapOf("remindTopN" to "2")) is
+                PluginActionResult.Refresh,
+        )
+
+        val settings = MemoPlugin.loadSettings(storage)
+        assertTrue(settings.enabled)
+        assertEquals(8, settings.hour)
+        assertEquals(30, settings.minute)
+        assertEquals(REMINDER_MODE_TOP_N, settings.mode)
+        assertEquals(2, settings.topN)
+
+        val schedule = MemoPlugin.querySchedule(storage)
+        assertTrue(schedule.enabled)
+        assertTrue(schedule.nextRunAt > System.currentTimeMillis())
+    }
+
+    @Test
+    fun rejectsInvalidReminderValues() {
+        assertTrue(
+            handle(MemoPlugin.ACTION_SET_REMINDER_TIME, mapOf("remindTime" to "24:00")) is
+                PluginActionResult.Failure,
+        )
+        assertTrue(
+            handle(MemoPlugin.ACTION_SET_REMINDER_TIME, mapOf("remindTime" to "9")) is
+                PluginActionResult.Failure,
+        )
+        assertTrue(
+            handle(MemoPlugin.ACTION_SET_REMINDER_TOP_N, mapOf("remindTopN" to "6")) is
+                PluginActionResult.Failure,
+        )
+        assertTrue(
+            handle(MemoPlugin.ACTION_SET_REMINDER_MODE, mapOf("remindMode" to "unknown")) is
+                PluginActionResult.Failure,
+        )
+    }
+
+    @Test
+    fun nextRunRollsToTomorrowWhenTimePassed() {
+        val now = LocalDateTime.of(2026, 12, 11, 10, 0)
+        val zone = ZoneId.systemDefault()
+
+        val passed = MemoPlugin.nextReminderRunAt(
+            MemoSettings(enabled = true, hour = 9, minute = 0),
+            now,
+        )!!
+        assertEquals(
+            LocalDateTime.of(2026, 12, 12, 9, 0),
+            Instant.ofEpochMilli(passed).atZone(zone).toLocalDateTime(),
+        )
+
+        val upcoming = MemoPlugin.nextReminderRunAt(
+            MemoSettings(enabled = true, hour = 11, minute = 30),
+            now,
+        )!!
+        assertEquals(
+            LocalDateTime.of(2026, 12, 11, 11, 30),
+            Instant.ofEpochMilli(upcoming).atZone(zone).toLocalDateTime(),
+        )
+
+        assertNull(MemoPlugin.nextReminderRunAt(MemoSettings(enabled = false), now))
+    }
+
+    @Test
+    fun urgentOnlyModeNotifiesOnlyMostUrgentTasks() {
+        val today = LocalDate.now()
+        save(title = "逾期任务", deadline = today.minusDays(1).toString())
+        save(title = "三天后", deadline = today.plusDays(3).toString())
+
+        val settings = MemoSettings(
+            enabled = true,
+            mode = REMINDER_MODE_URGENT_ONLY,
+            topN = 3,
+        )
+        val notification = MemoPlugin.buildReminderNotification(settings, loadMemos(), today)!!
+
+        assertTrue(notification.title.contains("最高紧急"))
+        assertTrue(notification.body.contains("逾期任务"))
+        assertFalse(notification.body.contains("三天后"))
+    }
+
+    @Test
+    fun topNModeNotifiesMostUrgentTasks() {
+        val today = LocalDate.now()
+        save(title = "低优先", deadline = today.plusDays(10).toString(), priority = 1)
+        save(title = "高优先", deadline = today.plusDays(2).toString(), priority = 5)
+
+        val settings = MemoSettings(enabled = true, mode = REMINDER_MODE_TOP_N, topN = 1)
+        val notification = MemoPlugin.buildReminderNotification(settings, loadMemos(), today)!!
+
+        assertTrue(notification.body.contains("高优先"))
+        assertFalse(notification.body.contains("低优先"))
+    }
+
+    @Test
+    fun urgentPlusTopNModeAddsTopNonUrgentTasks() {
+        val today = LocalDate.now()
+        save(title = "逾期任务", deadline = today.minusDays(1).toString())
+        save(title = "今天到期", deadline = today.toString())
+        save(title = "两天后", deadline = today.plusDays(2).toString(), priority = 5)
+        save(title = "十天后", deadline = today.plusDays(10).toString(), priority = 1)
+
+        val settings = MemoSettings(
+            enabled = true,
+            mode = REMINDER_MODE_URGENT_PLUS_TOP_N,
+            topN = 1,
+        )
+        val notification = MemoPlugin.buildReminderNotification(settings, loadMemos(), today)!!
+
+        // 两个最高紧急 + 除紧急以外紧急指数最高的一个。
+        assertEquals(3, notification.body.lines().size)
+        assertTrue(notification.body.contains("逾期任务"))
+        assertTrue(notification.body.contains("今天到期"))
+        assertTrue(notification.body.contains("两天后"))
+        assertFalse(notification.body.contains("十天后"))
+    }
+
+    @Test
+    fun swipeActionsUseFortyPercentThreshold() {
+        save(title = "滑动任务", deadline = LocalDate.now().plusDays(2).toString())
+
+        val item = loadItems().items.single()
+
+        assertEquals(0.4f, item.swipeRightAction?.swipePositionalThreshold!!, 0.0001f)
+        assertEquals(0.4f, item.swipeLeftAction?.swipePositionalThreshold!!, 0.0001f)
+    }
+
+    @Test
+    fun scheduledTaskSkipsWhenReminderDisabled() {
+        val result = MemoPlugin.runScheduledTask(storage, System.currentTimeMillis())
+
+        assertNull(result.notification)
+        assertEquals(0L, result.nextRunAt)
+    }
+
+    @Test
+    fun autoCompleteOverdueIsOffByDefault() {
+        save(title = "逾期任务", deadline = LocalDate.now().minusDays(1).toString())
+
+        assertFalse(MemoPlugin.loadSettings(storage).autoCompleteOverdue)
+        assertEquals("已关闭", loadSettings().metrics.last().value)
+        assertEquals("false", loadSettings().fieldValues["autoCompleteOverdue"])
+        assertFalse(loadItems().items.single().completed)
+    }
+
+    @Test
+    fun autoCompleteOverdueCompletesPastDeadlineTasksOnLoad() {
+        val today = LocalDate.now()
+        save(title = "逾期任务", deadline = today.minusDays(1).toString())
+        save(title = "今天到期", deadline = today.toString())
+        save(title = "以后到期", deadline = today.plusDays(3).toString())
+        save(title = "日常任务")
+
+        assertTrue(
+            handle(
+                MemoPlugin.ACTION_SET_AUTO_COMPLETE_OVERDUE,
+                mapOf("autoCompleteOverdue" to "true"),
+            ) is PluginActionResult.Refresh,
+        )
+        assertTrue(MemoPlugin.loadSettings(storage).autoCompleteOverdue)
+        assertEquals("已开启", loadSettings().metrics.last().value)
+
+        val items = loadItems().items.associateBy { it.title }
+        assertTrue(items.getValue("逾期任务").completed)
+        assertFalse(items.getValue("今天到期").completed)
+        assertFalse(items.getValue("以后到期").completed)
+        assertFalse(items.getValue("日常任务").completed)
+    }
+
+    @Test
+    fun autoCompleteOverdueStopsAfterTurningOff() {
+        val yesterday = LocalDate.now().minusDays(1).toString()
+        handle(MemoPlugin.ACTION_SET_AUTO_COMPLETE_OVERDUE, mapOf("autoCompleteOverdue" to "true"))
+        save(title = "已自动完成", deadline = yesterday)
+        loadItems()
+
+        handle(MemoPlugin.ACTION_SET_AUTO_COMPLETE_OVERDUE, mapOf("autoCompleteOverdue" to "false"))
+        save(title = "保持未完成", deadline = yesterday)
+
+        val items = loadItems().items.associateBy { it.title }
+        assertTrue(items.getValue("已自动完成").completed)
+        assertFalse(items.getValue("保持未完成").completed)
+    }
+
+    @Test
+    fun summaryAlsoAutoCompletesOverdueTasks() {
+        save(title = "逾期任务", deadline = LocalDate.now().minusDays(1).toString())
+        handle(MemoPlugin.ACTION_SET_AUTO_COMPLETE_OVERDUE, mapOf("autoCompleteOverdue" to "true"))
+
+        loadSummary()
+
+        assertTrue(loadMemos().single().completedAt != null)
+    }
+
+    @Test
+    fun rejectsInvalidAutoCompleteOverdueValue() {
+        assertTrue(
+            handle(
+                MemoPlugin.ACTION_SET_AUTO_COMPLETE_OVERDUE,
+                mapOf("autoCompleteOverdue" to "yes"),
+            ) is PluginActionResult.Failure,
+        )
+        assertFalse(MemoPlugin.loadSettings(storage).autoCompleteOverdue)
+    }
+
+    @Test
+    fun settingsSummaryBackfillsControlsWithSavedValues() {
+        handle(MemoPlugin.ACTION_SET_REMINDER_ENABLED, mapOf("remindEnabled" to "true"))
+        handle(MemoPlugin.ACTION_SET_REMINDER_TIME, mapOf("remindTime" to "08:30"))
+        handle(MemoPlugin.ACTION_SET_REMINDER_MODE, mapOf("remindMode" to REMINDER_MODE_TOP_N))
+        handle(MemoPlugin.ACTION_SET_REMINDER_TOP_N, mapOf("remindTopN" to "2"))
+        handle(MemoPlugin.ACTION_SET_AUTO_COMPLETE_OVERDUE, mapOf("autoCompleteOverdue" to "true"))
+
+        assertEquals(
+            mapOf(
+                "remindEnabled" to "true",
+                "remindTime" to "08:30",
+                "remindMode" to REMINDER_MODE_TOP_N,
+                "remindTopN" to "2",
+                "autoCompleteOverdue" to "true",
+            ),
+            loadSettings().fieldValues,
+        )
+    }
+
     private fun memo(
         id: String = "memo-$idCounter",
         title: String = "任务",
@@ -562,6 +804,9 @@ class MemoPluginTest {
     }
 
     private var idCounter = 0
+
+    private fun loadMemos(): List<MemoEntry> =
+        storage.list("memos").map { Json.decodeFromString<MemoEntry>(it.payload) }
 
     private fun save(
         title: String,
@@ -649,6 +894,20 @@ class MemoPluginTest {
                         pageId = "search",
                         sourceId = MemoPlugin.SOURCE_SEARCH,
                         params = mapOf("query" to query, "limit" to "10"),
+                    ),
+                    storage = storage,
+                ),
+            )
+
+    private fun loadSettings(): PluginDataResult =
+        MemoPlugin.dataHandlers
+            .getValue(dataSourceKey(MemoPlugin.PLUGIN_ID, MemoPlugin.SOURCE_SETTINGS))
+            .load(
+                PluginPageDataContext(
+                    request = PluginPageDataRequest(
+                        pluginId = MemoPlugin.PLUGIN_ID,
+                        pageId = "settings",
+                        sourceId = MemoPlugin.SOURCE_SETTINGS,
                     ),
                     storage = storage,
                 ),

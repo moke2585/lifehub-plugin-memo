@@ -26,6 +26,14 @@
         "type": "navigate",
         "pageId": "edit"
       }
+    },
+    {
+      "icon": "settings",
+      "contentDescription": "任务清单设置",
+      "action": {
+        "type": "navigate",
+        "pageId": "settings"
+      }
     }
   ],
   "nodes": [

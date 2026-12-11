@@ -19,9 +19,13 @@ import com.lifehub.pluginapi.PluginDataItem
 import com.lifehub.pluginapi.PluginDataLimits
 import com.lifehub.pluginapi.PluginDataResult
 import com.lifehub.pluginapi.PluginDataTone
+import com.lifehub.pluginapi.PluginHostProtocol
 import com.lifehub.pluginapi.PluginMetric
 import com.lifehub.pluginapi.PluginPageDataContext
 import com.lifehub.pluginapi.PluginPageDataHandler
+import com.lifehub.pluginapi.PluginSchedule
+import com.lifehub.pluginapi.PluginScheduledNotification
+import com.lifehub.pluginapi.PluginScheduledTaskResult
 import com.lifehub.pluginapi.PluginStorage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -34,7 +38,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
@@ -86,6 +93,28 @@ internal data class QuickAddResult(
     val priority: Int,
 )
 
+/** 提醒内容模式：只提醒最高紧急、只提醒排行前 N 名、两者都要。 */
+internal const val REMINDER_MODE_URGENT_ONLY: String = "urgent_only"
+internal const val REMINDER_MODE_TOP_N: String = "top_n"
+internal const val REMINDER_MODE_URGENT_PLUS_TOP_N: String = "urgent_plus_top_n"
+internal val REMINDER_MODES: Set<String> = setOf(
+    REMINDER_MODE_URGENT_ONLY,
+    REMINDER_MODE_TOP_N,
+    REMINDER_MODE_URGENT_PLUS_TOP_N,
+)
+
+/** 插件设置；保存在独立集合，单条记录 id 固定为 default。 */
+@Serializable
+internal data class MemoSettings(
+    val enabled: Boolean = false,
+    val hour: Int = 9,
+    val minute: Int = 0,
+    val mode: String = REMINDER_MODE_URGENT_PLUS_TOP_N,
+    val topN: Int = 3,
+    /** 逾期任务自动完成：下次读取任务时把已过截止日期的未完成任务标记为已完成。 */
+    val autoCompleteOverdue: Boolean = false,
+)
+
 internal val MemoEntry.deadlineDate: LocalDate?
     get() = deadline
         ?.takeIf { it.isNotBlank() }
@@ -102,6 +131,7 @@ object MemoPlugin : PluginModule {
     const val SOURCE_TRASH: String = "memo_trash"
     const val SOURCE_SUMMARY: String = "memo_summary"
     const val SOURCE_SEARCH: String = "memo_search"
+    const val SOURCE_SETTINGS: String = "memo_settings"
 
     const val SORT_URGENCY: String = "urgency"
     const val SORT_RECENT: String = "recent"
@@ -119,6 +149,12 @@ object MemoPlugin : PluginModule {
 
     private const val COLLECTION = "memos"
     private const val TRASH_COLLECTION = "memos_trash"
+    private const val SETTINGS_COLLECTION = "memo_settings"
+    private const val SETTINGS_RECORD_ID = "default"
+    private const val REMINDER_MAX_TOP_N = 5
+    private const val REMINDER_MAX_ITEMS = 10
+    /** 滑动完成/删除的触发阈值：行宽 40%，比宿主默认的 60% 更容易触发。 */
+    private const val SWIPE_POSITIONAL_THRESHOLD = 0.4f
     private const val PAGE_LIST = "list"
     private const val PAGE_EDIT = "edit"
     private const val PAGE_TRASH = "trash"
@@ -138,6 +174,19 @@ object MemoPlugin : PluginModule {
     const val ACTION_RESTORE: String = "$PLUGIN_ID.restore"
     const val ACTION_DELETE_FOREVER: String = "$PLUGIN_ID.delete_forever"
     const val ACTION_EMPTY_TRASH: String = "$PLUGIN_ID.empty_trash"
+    const val ACTION_SET_REMINDER_ENABLED: String = "$PLUGIN_ID.set_reminder_enabled"
+    const val ACTION_SET_REMINDER_TIME: String = "$PLUGIN_ID.set_reminder_time"
+    const val ACTION_SET_REMINDER_MODE: String = "$PLUGIN_ID.set_reminder_mode"
+    const val ACTION_SET_REMINDER_TOP_N: String = "$PLUGIN_ID.set_reminder_top_n"
+    const val ACTION_SET_AUTO_COMPLETE_OVERDUE: String = "$PLUGIN_ID.set_auto_complete_overdue"
+
+    /** 提醒设置相关动作；宿主 provider 在这些动作成功后通知宿主重新排程。 */
+    val SCHEDULE_SYNC_ACTION_IDS: Set<String> = setOf(
+        ACTION_SET_REMINDER_ENABLED,
+        ACTION_SET_REMINDER_TIME,
+        ACTION_SET_REMINDER_MODE,
+        ACTION_SET_REMINDER_TOP_N,
+    )
 
     private const val MAX_BODY_LENGTH = 5_000
     /** 快速添加输入上限：解析前的原文长度，防止超长粘贴。 */
@@ -190,6 +239,13 @@ object MemoPlugin : PluginModule {
         ACTION_RESTORE to PluginActionHandler { context -> restore(context) },
         ACTION_DELETE_FOREVER to PluginActionHandler { context -> deleteForever(context) },
         ACTION_EMPTY_TRASH to PluginActionHandler { context -> emptyTrash(context) },
+        ACTION_SET_REMINDER_ENABLED to PluginActionHandler { context -> setReminderEnabled(context) },
+        ACTION_SET_REMINDER_TIME to PluginActionHandler { context -> setReminderTime(context) },
+        ACTION_SET_REMINDER_MODE to PluginActionHandler { context -> setReminderMode(context) },
+        ACTION_SET_REMINDER_TOP_N to PluginActionHandler { context -> setReminderTopN(context) },
+        ACTION_SET_AUTO_COMPLETE_OVERDUE to PluginActionHandler { context ->
+            setAutoCompleteOverdue(context)
+        },
     )
 
     override val dataHandlers: Map<String, PluginPageDataHandler> = mapOf(
@@ -204,6 +260,9 @@ object MemoPlugin : PluginModule {
         },
         dataSourceKey(PLUGIN_ID, SOURCE_SEARCH) to PluginPageDataHandler { context ->
             searchAll(context)
+        },
+        dataSourceKey(PLUGIN_ID, SOURCE_SETTINGS) to PluginPageDataHandler { context ->
+            loadSettingsSummary(context)
         },
     )
 
@@ -782,6 +841,7 @@ object MemoPlugin : PluginModule {
         val now = System.currentTimeMillis()
         val today = LocalDate.now()
         purgeExpiredTrash(storage, now)
+        autoCompleteOverdue(storage, today)
         val query = context.request.params["query"]?.trim().orEmpty()
         val sort = normalizeSort(context.request.params["sort"])
         val filter = normalizeFilter(context.request.params["filter"])
@@ -916,6 +976,7 @@ object MemoPlugin : PluginModule {
                 isError = true,
             )
         val today = LocalDate.now()
+        autoCompleteOverdue(storage, today)
         val tasks = storage.readAllRecords(COLLECTION)
             .mapNotNull { record ->
                 runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrNull()
@@ -1126,6 +1187,7 @@ object MemoPlugin : PluginModule {
                         ACTION_COMPLETE,
                         mapOf("id" to memo.id),
                     ),
+                    swipePositionalThreshold = SWIPE_POSITIONAL_THRESHOLD,
                 )
             } else {
                 null
@@ -1136,6 +1198,7 @@ object MemoPlugin : PluginModule {
                     ACTION_DELETE,
                     mapOf("id" to memo.id),
                 ),
+                swipePositionalThreshold = SWIPE_POSITIONAL_THRESHOLD,
             ),
             actions = actions,
             actionsInMenu = true,
@@ -1380,5 +1443,236 @@ object MemoPlugin : PluginModule {
         put("sort", normalizeSort(params["sort"]))
         put("filter", normalizeFilter(params["filter"]))
         params["query"]?.trim()?.takeIf { it.isNotBlank() }?.let { put("query", it) }
+    }
+
+    // ---------- 每日提醒 ----------
+
+    internal fun loadSettings(storage: PluginStorage): MemoSettings {
+        val record = storage.get(SETTINGS_COLLECTION, SETTINGS_RECORD_ID) ?: return MemoSettings()
+        return runCatching { json.decodeFromString<MemoSettings>(record.payload) }
+            .getOrDefault(MemoSettings())
+    }
+
+    private fun saveSettings(storage: PluginStorage, settings: MemoSettings) {
+        val payload = json.encodeToString(settings)
+        if (storage.get(SETTINGS_COLLECTION, SETTINGS_RECORD_ID) == null) {
+            storage.insert(SETTINGS_COLLECTION, payload, SETTINGS_RECORD_ID)
+        } else {
+            storage.update(SETTINGS_COLLECTION, SETTINGS_RECORD_ID, payload)
+        }
+    }
+
+    /** 设置页的当前值：摘要展示状态，控件由 fieldValues 回填后各自触发动作即时保存。 */
+    private fun loadSettingsSummary(context: PluginPageDataContext): PluginDataResult {
+        val storage = context.storage
+            ?: return PluginDataResult(
+                emptyTitle = "无法加载",
+                emptyMessage = "插件未获得私有存储授权",
+                isError = true,
+            )
+        val settings = loadSettings(storage)
+        val time = String.format(Locale.CHINA, "%02d:%02d", settings.hour, settings.minute)
+        return PluginDataResult(
+            metrics = listOf(
+                PluginMetric(
+                    label = "每日提醒",
+                    value = if (settings.enabled) "已开启" else "已关闭",
+                ),
+                PluginMetric(label = "提醒时间", value = time),
+                PluginMetric(label = "提醒内容", value = reminderModeLabel(settings.mode)),
+                PluginMetric(label = "其余前几名", value = "${settings.topN} 名"),
+                PluginMetric(
+                    label = "逾期自动完成",
+                    value = if (settings.autoCompleteOverdue) "已开启" else "已关闭",
+                ),
+            ),
+            fieldValues = mapOf(
+                "remindEnabled" to settings.enabled.toString(),
+                "remindTime" to time,
+                "remindMode" to settings.mode,
+                "remindTopN" to settings.topN.toString(),
+                "autoCompleteOverdue" to settings.autoCompleteOverdue.toString(),
+            ),
+        )
+    }
+
+    private fun reminderModeLabel(mode: String): String = when (mode) {
+        REMINDER_MODE_URGENT_ONLY -> "最高紧急"
+        REMINDER_MODE_TOP_N -> "排行前 N"
+        else -> "紧急 + 其余前 N"
+    }
+
+    private fun updateSettings(
+        context: PluginActionContext,
+        transform: (MemoSettings) -> MemoSettings,
+        message: (MemoSettings) -> String,
+    ): PluginActionResult {
+        val storage = context.storage
+            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
+        val updated = transform(loadSettings(storage))
+        return runCatching {
+            saveSettings(storage, updated)
+            PluginActionResult.Refresh(message(updated))
+        }.getOrElse { error ->
+            PluginActionResult.Failure("保存提醒设置失败：${error.message ?: "未知错误"}")
+        }
+    }
+
+    private fun setReminderEnabled(context: PluginActionContext): PluginActionResult {
+        val enabled = context.request.params["remindEnabled"]?.toBooleanStrictOrNull()
+            ?: return PluginActionResult.Failure("提醒开关参数不合法")
+        return updateSettings(
+            context,
+            transform = { it.copy(enabled = enabled) },
+            message = { if (enabled) "已开启每日提醒" else "已关闭每日提醒" },
+        )
+    }
+
+    private fun setReminderTime(context: PluginActionContext): PluginActionResult {
+        val raw = context.request.params["remindTime"]?.trim().orEmpty()
+        val parts = raw.split(':')
+        val hour = parts.getOrNull(0)?.toIntOrNull()
+        val minute = parts.getOrNull(1)?.toIntOrNull()
+        if (parts.size != 2 || hour == null || minute == null || hour !in 0..23 || minute !in 0..59) {
+            return PluginActionResult.Failure("提醒时间格式不正确")
+        }
+        return updateSettings(
+            context,
+            transform = { it.copy(hour = hour, minute = minute) },
+            message = { String.format(Locale.CHINA, "提醒时间已设为 %02d:%02d", hour, minute) },
+        )
+    }
+
+    private fun setReminderMode(context: PluginActionContext): PluginActionResult {
+        val mode = context.request.params["remindMode"]?.takeIf { it in REMINDER_MODES }
+            ?: return PluginActionResult.Failure("提醒内容不合法")
+        return updateSettings(
+            context,
+            transform = { it.copy(mode = mode) },
+            message = { "提醒内容已更新为「${reminderModeLabel(mode)}」" },
+        )
+    }
+
+    private fun setReminderTopN(context: PluginActionContext): PluginActionResult {
+        val topN = context.request.params["remindTopN"]?.toIntOrNull()
+            ?: return PluginActionResult.Failure("排行前几名不合法")
+        if (topN !in 1..REMINDER_MAX_TOP_N) {
+            return PluginActionResult.Failure("排行前几名必须在 1..$REMINDER_MAX_TOP_N 之间")
+        }
+        return updateSettings(
+            context,
+            transform = { it.copy(topN = topN) },
+            message = { "已设为前 $topN 名" },
+        )
+    }
+
+    private fun setAutoCompleteOverdue(context: PluginActionContext): PluginActionResult {
+        val enabled = context.request.params["autoCompleteOverdue"]?.toBooleanStrictOrNull()
+            ?: return PluginActionResult.Failure("逾期自动完成参数不合法")
+        return updateSettings(
+            context,
+            transform = { it.copy(autoCompleteOverdue = enabled) },
+            message = {
+                if (enabled) "已开启逾期任务自动完成" else "已关闭逾期任务自动完成"
+            },
+        )
+    }
+
+    /** 逾期任务自动完成：已过截止日期的未完成任务标记为已完成，返回处理条数。 */
+    private fun autoCompleteOverdue(storage: PluginStorage, today: LocalDate): Int {
+        if (!loadSettings(storage).autoCompleteOverdue) return 0
+        val now = System.currentTimeMillis()
+        var completed = 0
+        storage.readAllRecords(COLLECTION).forEach { record ->
+            val memo = runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrNull()
+                ?: return@forEach
+            if (memo.completedAt != null) return@forEach
+            val deadline = memo.deadlineDate ?: return@forEach
+            if (!deadline.isBefore(today)) return@forEach
+            val updated = memo.copy(completedAt = now, updatedAt = now)
+            if (storage.update(COLLECTION, memo.id, json.encodeToString(updated))) {
+                completed += 1
+            }
+        }
+        return completed
+    }
+
+    /** 下次触发时间；已过今天的时间点则顺延到明天。 */
+    internal fun nextReminderRunAt(settings: MemoSettings, now: LocalDateTime): Long? {
+        if (!settings.enabled) return null
+        var target = now.toLocalDate().atTime(settings.hour, settings.minute)
+        if (!target.isAfter(now)) target = target.plusDays(1)
+        return target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+
+    private fun reminderLine(memo: MemoEntry, today: LocalDate): String {
+        val deadline = memo.deadlineDate
+        val days = deadline?.let { ChronoUnit.DAYS.between(today, it) }
+        val tag = when {
+            deadline == null -> "日常"
+            days != null && days < 0 -> "逾期 ${-days} 天"
+            days == 0L -> "今天截止"
+            days == 1L -> "明天截止"
+            else -> "还剩 $days 天"
+        }
+        return "$tag · ${memo.title}"
+    }
+
+    /** 按提醒模式挑选任务并生成通知内容；没有符合条件的任务时返回 null（本次不通知）。 */
+    internal fun buildReminderNotification(
+        settings: MemoSettings,
+        tasks: List<MemoEntry>,
+        today: LocalDate,
+    ): PluginScheduledNotification? {
+        if (!settings.enabled) return null
+        val ordered = sortTasks(tasks.filter { it.completedAt == null }, SORT_URGENCY, today)
+        if (ordered.isEmpty()) return null
+        val topN = settings.topN.coerceIn(1, REMINDER_MAX_TOP_N)
+        val urgent = ordered.filter { urgencyScore(it, today).isInfinite() }
+        val others = ordered.filterNot { urgencyScore(it, today).isInfinite() }
+        val selected = when (settings.mode) {
+            REMINDER_MODE_URGENT_ONLY -> urgent
+            REMINDER_MODE_TOP_N -> ordered.take(topN)
+            // 紧急 + 前 N：全部最高紧急，再补上「除紧急以外」紧急指数最高的 N 个。
+            else -> urgent + others.take(topN)
+        }
+        if (selected.isEmpty()) return null
+        val shown = selected.take(REMINDER_MAX_ITEMS)
+        val title = when {
+            settings.mode == REMINDER_MODE_URGENT_ONLY -> "最高紧急任务 · ${selected.size} 项"
+            settings.mode == REMINDER_MODE_TOP_N -> "任务提醒 · 前 ${shown.size} 项"
+            urgent.isEmpty() -> "任务提醒 · ${shown.size} 项"
+            else -> "最高紧急 ${urgent.size} 项 · 其余 ${(shown.size - urgent.size).coerceAtLeast(0)} 项"
+        }
+        val body = shown.joinToString("\n") { reminderLine(it, today) }
+        return PluginScheduledNotification(
+            title = title.take(PluginHostProtocol.MAX_TITLE_LENGTH),
+            body = body.take(PluginHostProtocol.MAX_BODY_LENGTH),
+        )
+    }
+
+    /** 宿主查询定时任务：返回是否启用与下次触发时间。 */
+    fun querySchedule(storage: PluginStorage?): PluginSchedule {
+        val settings = storage?.let { loadSettings(it) } ?: MemoSettings()
+        val next = nextReminderRunAt(settings, LocalDateTime.now())
+        return PluginSchedule(enabled = next != null, nextRunAt = next ?: 0L)
+    }
+
+    /** 宿主到点回调：生成提醒内容并给出下次触发时间。 */
+    fun runScheduledTask(storage: PluginStorage?, firedAt: Long): PluginScheduledTaskResult {
+        val settings = storage?.let { loadSettings(it) } ?: MemoSettings()
+        if (!settings.enabled) return PluginScheduledTaskResult(nextRunAt = 0L)
+        val now = Instant.ofEpochMilli(firedAt)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDateTime()
+        val tasks = storage
+            ?.readAllRecords(COLLECTION)
+            ?.mapNotNull { record ->
+                runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrNull()
+            }
+            .orEmpty()
+        val notification = buildReminderNotification(settings, tasks, now.toLocalDate())
+        val next = nextReminderRunAt(settings, now)
+        return PluginScheduledTaskResult(notification = notification, nextRunAt = next ?: 0L)
     }
 }

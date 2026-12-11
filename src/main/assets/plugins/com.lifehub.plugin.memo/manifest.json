@@ -1,11 +1,11 @@
 {
   "pluginId": "com.lifehub.plugin.memo",
   "name": "任务清单",
-  "version": "1.2.3",
-  "description": "管理任务截止日期与优先级，自动计算紧急指数，支持完成、回收站和日常任务倍率。",
+  "version": "1.2.4",
+  "description": "管理任务截止日期与优先级，自动计算紧急指数，支持完成、回收站、日常任务倍率与每日定时提醒。",
   "publisher": "LifeHub",
   "icon": "memo",
-  "minHostVersion": 1,
+  "minHostVersion": 12,
   "pluginSdkVersion": 1,
   "capabilities": [
     {
@@ -15,6 +15,10 @@
     {
       "id": "storage.private",
       "reason": "保存任务内容、截止日期、优先级与回收站数据"
+    },
+    {
+      "id": "notification.schedule",
+      "reason": "按你设置的时间每日提醒待办任务，由宿主唤醒本插件生成提醒内容"
     }
   ],
   "entryPage": "list",
@@ -42,6 +46,12 @@
       "title": "搜索任务",
       "file": "pages/search.json",
       "fileV2": "pages-v2/search.json"
+    },
+    {
+      "id": "settings",
+      "title": "任务清单设置",
+      "file": "pages/settings.json",
+      "fileV2": "pages-v2/settings.json"
     }
   ],
   "dataSchemaVersion": 1,

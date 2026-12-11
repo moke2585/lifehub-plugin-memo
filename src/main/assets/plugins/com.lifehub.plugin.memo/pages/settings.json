@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "pageId": "settings",
+  "title": "任务清单设置",
+  "nodes": [
+    {
+      "type": "metrics",
+      "sourceId": "memo_settings"
+    },
+    {
+      "type": "section",
+      "title": "每日提醒",
+      "children": [
+        {
+          "type": "chips",
+          "id": "remindEnabled",
+          "label": "开启每日提醒",
+          "options": [
+            {
+              "label": "开启",
+              "value": "true"
+            },
+            {
+              "label": "关闭",
+              "value": "false"
+            }
+          ],
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.memo.set_reminder_enabled"
+          }
+        },
+        {
+          "type": "timePicker",
+          "id": "remindTime",
+          "label": "提醒时间",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.memo.set_reminder_time"
+          }
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "提醒内容",
+      "children": [
+        {
+          "type": "chips",
+          "id": "remindMode",
+          "label": "提醒内容",
+          "options": [
+            {
+              "label": "最高紧急",
+              "value": "urgent_only"
+            },
+            {
+              "label": "前 N 名",
+              "value": "top_n"
+            },
+            {
+              "label": "紧急 + 其余",
+              "value": "urgent_plus_top_n"
+            }
+          ],
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.memo.set_reminder_mode"
+          }
+        },
+        {
+          "type": "input",
+          "id": "remindTopN",
+          "label": "排行前几名（1-5）",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.memo.set_reminder_top_n"
+          }
+        },
+        {
+          "type": "text",
+          "text": "修改即时生效；到点由宿主唤醒本插件生成提醒，没有符合条件的未完成任务时不会发送通知。"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "任务",
+      "children": [
+        {
+          "type": "chips",
+          "id": "autoCompleteOverdue",
+          "label": "逾期任务自动完成",
+          "options": [
+            {
+              "label": "开启",
+              "value": "true"
+            },
+            {
+              "label": "关闭",
+              "value": "false"
+            }
+          ],
+          "defaultValue": "false",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.memo.set_auto_complete_overdue"
+          }
+        },
+        {
+          "type": "text",
+          "text": "开启后，已过截止日期的未完成任务会在下次打开任务清单时自动标记为已完成；没有截止日期的日常任务不受影响。"
+        }
+      ]
+    }
+  ]
+}

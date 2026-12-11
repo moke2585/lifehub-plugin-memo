@@ -8,9 +8,9 @@ LifeHub 第一方任务清单插件，以独立 headless APK 分发。宿主渲�
 
 - 插件 ID / APK 包名：`com.lifehub.plugin.memo`
 - Provider authority：`com.lifehub.plugin.memo.provider`
-- 版本 1.2.3（versionCode 6），数据 schema 1
-- 页面 4，action 14
-- 能力：`ui.action`、`storage.private`
+- 版本 1.2.4（versionCode 7），数据 schema 1
+- 页面 5，action 19
+- 能力：`ui.action`、`storage.private`、`notification.schedule`
 - APK 协议 v1（内联，不使用分片）
 
 ## 模块与关键文件
@@ -20,12 +20,14 @@ LifeHub 第一方任务清单插件，以独立 headless APK 分发。宿主渲�
 | `build.gradle.kts` | `:plugins:memo` 共享库 |
 | `src/main/java/com/lifehub/app/plugins/MemoPlugin.kt` | 模块入口、action/data handler、任务模型 |
 | `src/main/assets/plugins/com.lifehub.plugin.memo/manifest.json` | manifest、页面、快捷创建、小组件、搜索 |
-| `src/main/assets/plugins/com.lifehub.plugin.memo/pages-v2/*.json` | 4 个声明式页面（v2 源文件，唯一手写来源） |
+| `src/main/assets/plugins/com.lifehub.plugin.memo/pages-v2/*.json` | 5 个声明式页面（v2 源文件，唯一手写来源） |
 | `src/main/assets/plugins/com.lifehub.plugin.memo/pages/*.json` | 由宿主 `tools/generate_v1_pages.py` 生成，不要手工编辑 |
-| `src/test/java/com/lifehub/app/plugins/MemoPluginTest.kt` | 31 项单元测试 |
+| `src/test/java/com/lifehub/app/plugins/MemoPluginTest.kt` | 44 项单元测试 |
 | `src/test/java/com/lifehub/app/plugins/MemoAiToolTest.kt` | 11 项 AI 工具测试 |
+| `src/test/java/com/lifehub/app/plugins/MemoPackageValidationTest.kt` | 包自检（dev-harness 校验 manifest 与页面 schema） |
 | `apk/build.gradle.kts` | `:plugins:memo-apk` application |
-| `apk/src/main/java/com/lifehub/plugin/memo/apk/MemoApkProvider.kt` | provider 方法分发 |
+| `apk/src/main/java/com/lifehub/plugin/memo/apk/MemoApkProvider.kt` | provider 方法分发（含 `schedule` / `scheduledTask`） |
+| `apk/src/main/java/com/lifehub/plugin/memo/apk/HostScheduleClient.kt` | 保存提醒后通知宿主重新排程 |
 | `apk/src/main/java/com/lifehub/plugin/memo/apk/MemoApkStorage.kt` | 插件自有 SQLite + 快照导入导出 |
 
 ## 数据
@@ -67,6 +69,9 @@ APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交
 - 展示顺序由 `orderForDisplay` 决定：已完成沉底 → 紧急度排序时置顶优先 → 时间分组（已逾期 / 今天 / 本周 / 以后 / 日常），组内沿用 `sortTasks`，保证分组标题连续。
 - `toDataItem` 的右侧 `trailing` 只放相对时间，绝对日期留在副标题；逾期与今天到期用负色，日常任务用正色。
 - 快速添加只保留输入框，键盘搜索/完成键触发 `quick_add`；筛选与排序是同一行的两个 `selector`。
+- 每日提醒：设置保存在 `memo_settings` 集合（单条 `id: default`），页面用 `memo_settings` 数据源展示当前值并通过 `fieldValues` 回填控件，控件各自触发 `set_reminder_*` 动作即时保存；`querySchedule` / `runScheduledTask` 供宿主调度器调用，保存后通过 `HostScheduleClient` 调宿主 `scheduleSync` 重新排程。入口是列表页顶栏的 `settings` 齿轮图标。
+- 逾期任务自动完成：同一份 `memo_settings` 里的 `autoCompleteOverdue`（默认关闭），由 `set_auto_complete_overdue` 动作修改；`loadTasks` / `loadSummary` 读取前调用 `autoCompleteOverdue` 把已过截止日期的未完成任务标记为已完成。
+- 列表滑动完成/删除的 `swipePositionalThreshold` 为 0.4（宿主默认 0.6）。
 - `parseQuickAdd` 保留时间文本并放回标题；支持 日常、N天后、周末、月底、大后天 等令牌；「日常」前缀覆盖解析出的日期。
 - `quickAdd` 在未写日期时按当前筛选给默认值（今天、7 天内 → 今天截止），成功后回显解析结果并提供撤销。
 
