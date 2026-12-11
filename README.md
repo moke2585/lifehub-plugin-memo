@@ -7,7 +7,7 @@
 | 插件 ID | `com.lifehub.plugin.memo` |
 | APK 包名 | `com.lifehub.plugin.memo` |
 | Provider authority | `com.lifehub.plugin.memo.provider` |
-| 版本 | 1.2.2（versionCode 5） |
+| 版本 | 1.2.3（versionCode 6） |
 | 插件 SDK | 1（`minHostVersion=1`） |
 | 数据 schema | 1 |
 | 页面 | 4 |
@@ -72,16 +72,11 @@ lifehub-plugin-memo/
 
 ## 构建与测试
 
-本仓库不能单独构建：`plugin-api`、`plugin-runtime` 与宿主构建脚本位于同级宿主仓库。请把本仓库与 `lifehub` 放在同一父目录。
+本仓库独立构建（ADR-0016）：通过 Maven 构件依赖宿主发布的插件 SDK（版本见 gradle.properties 的 lifehubSdkVersion），无需检出宿主或其他插件仓库。
 
 ```powershell
-cd ..\lifehub
-
-# 插件单元测试（42 项：MemoPluginTest 31 + MemoAiToolTest 11）
-.\gradlew.bat :plugins:memo:testDebugUnitTest
-
-# 插件包校验
-.\gradlew.bat :dev-harness:validatePlugins
+# 单元测试 + 包自检（dev-harness 校验 manifest 与页面 schema）
+.\gradlew.bat testDebugUnitTest
 
 # 调试 APK
 .\gradlew.bat :plugins:memo-apk:assembleDebug
@@ -107,13 +102,12 @@ adb install -r lifehub-plugin-memo\apk\build\outputs\apk\debug\memo-apk-debug.ap
 
 ## 发布
 
-推送 `v*` 标签（或手动触发）运行 [.github/workflows/release.yml](.github/workflows/release.yml)：
+推送 `v*` 标签（或手动触发）运行 [.github/workflows/release.yml](.github/workflows/release.yml)。工作流自 ADR-0016 起独立构建，不再检出宿主；所需 Secrets 不变（四个签名 Secrets）：
 
-1. 检出宿主 `main` 与 ledger/travel 到同级构建目录（宿主 `settings.gradle.kts` 引入新插件仓库后，需要同步在这里检出对应仓库）；
-2. 校验标签、`apk/build.gradle.kts` 的 `versionName` 与 manifest 的 `version` 一致；
-3. 使用与宿主相同的签名配置构建 `:plugins:memo-apk:assembleRelease`；
-4. 用 `apksigner` 验签，生成 `plugin-release.json`；
-5. 上传 APK、`.sha256` 与 `plugin-release.json` 到 GitHub Release。
+1. 校验标签、`apk/build.gradle.kts` 的 `versionName` 与 manifest 的 `version` 一致；
+2. 使用与宿主相同的签名配置构建 `:plugins:memo-apk:assembleRelease`；
+3. 用 `apksigner` 验签，生成 `plugin-release.json`；
+4. 上传 APK、`.sha256` 与 `plugin-release.json` 到 GitHub Release。
 
 需要配置 Secrets：`LIFEHUB_KEYSTORE_BASE64`、`LIFEHUB_RELEASE_STORE_PASSWORD`、`LIFEHUB_RELEASE_KEY_ALIAS`、`LIFEHUB_RELEASE_KEY_PASSWORD`。索引仓库扫描 Release 后开 PR，合并后签名 `registry.json`。
 

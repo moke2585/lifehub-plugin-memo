@@ -8,7 +8,7 @@ LifeHub 第一方任务清单插件，以独立 headless APK 分发。宿主渲�
 
 - 插件 ID / APK 包名：`com.lifehub.plugin.memo`
 - Provider authority：`com.lifehub.plugin.memo.provider`
-- 版本 1.2.2（versionCode 5），数据 schema 1
+- 版本 1.2.3（versionCode 6），数据 schema 1
 - 页面 4，action 14
 - 能力：`ui.action`、`storage.private`
 - APK 协议 v1（内联，不使用分片）
@@ -39,12 +39,10 @@ APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交
 
 ## 构建与测试
 
-本仓库不能单独构建，需要与 `lifehub` 同级：
+本仓库独立构建（ADR-0016）：通过 Maven 构件依赖宿主发布的插件 SDK（版本见 gradle.properties 的 lifehubSdkVersion），无需检出宿主或其他插件仓库：
 
 ```powershell
-cd ..\lifehub
-.\gradlew.bat :plugins:memo:testDebugUnitTest
-.\gradlew.bat :dev-harness:validatePlugins
+.\gradlew.bat testDebugUnitTest      # 单元测试 + 包自检（dev-harness 校验 manifest 与页面 schema）
 .\gradlew.bat :plugins:memo-apk:assembleDebug
 ```
 
@@ -61,7 +59,7 @@ cd ..\lifehub
 
 - `manifest.version` 与 `apk/build.gradle.kts` 的 `versionName` 一致。
 - 发布前提升 `versionCode`。
-- 推送 `v*` 标签运行 `.github/workflows/release.yml`；需要四个签名 Secrets。
+- 推送 `v*` 标签运行 `.github/workflows/release.yml`；工作流自 ADR-0016 起独立构建，不再检出宿主；所需 Secrets 不变（四个签名 Secrets）。
 - 索引扫描 PR 合并后签名 `registry.json`。
 
 ## 列表与快速添加
