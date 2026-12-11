@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- 保存提醒设置后需要通知宿主重新排程：按 action 查询宿主设备服务 provider。 -->
+    <queries>
+        <intent>
+            <action android:name="com.lifehub.host.apk.PROVIDER" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:label="@string/plugin_name">

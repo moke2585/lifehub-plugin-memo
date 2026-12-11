@@ -10,6 +10,7 @@ import android.os.Process
 import com.lifehub.app.plugins.MemoPlugin
 import com.lifehub.pluginapi.PluginActionContext
 import com.lifehub.pluginapi.PluginActionRequest
+import com.lifehub.pluginapi.PluginActionResult
 import com.lifehub.pluginapi.PluginAiToolCallRequest
 import com.lifehub.pluginapi.PluginAiToolCallResponse
 import com.lifehub.pluginapi.PluginAiToolErrorCodes
@@ -19,6 +20,7 @@ import com.lifehub.pluginapi.PluginApkProtocol
 import com.lifehub.pluginapi.PluginPageDataContext
 import com.lifehub.pluginapi.PluginPageDataRequest
 import com.lifehub.pluginapi.PluginPathRules
+import com.lifehub.pluginapi.PluginScheduledTaskRequest
 import com.lifehub.pluginapi.PluginToolSchemaValidator
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -78,6 +80,12 @@ class MemoApkProvider : ContentProvider() {
                             },
                         ),
                     )
+                    // 提醒设置变更后通知宿主重新排程；宿主只异步查询，不会回调本 provider。
+                    if (request.actionId in MemoPlugin.SCHEDULE_SYNC_ACTION_IDS &&
+                        result is PluginActionResult.Refresh
+                    ) {
+                        HostScheduleClient.requestSync(requireNotNull(context))
+                    }
                     jsonBundle(json.encodeToString(result))
                 }
 
@@ -148,6 +156,19 @@ class MemoApkProvider : ContentProvider() {
                         putBoolean(PluginApkProtocol.KEY_OK, true)
                         putInt(KEY_RECORD_COUNT, count)
                     }
+                }
+
+                PluginApkProtocol.METHOD_SCHEDULE -> jsonBundle(
+                    json.encodeToString(MemoPlugin.querySchedule(storage)),
+                )
+
+                PluginApkProtocol.METHOD_SCHEDULED_TASK -> {
+                    val request = json.decodeFromString<PluginScheduledTaskRequest>(
+                        arg ?: return errorBundle("缺少定时任务请求"),
+                    )
+                    jsonBundle(
+                        json.encodeToString(MemoPlugin.runScheduledTask(storage, request.firedAt)),
+                    )
                 }
 
                 else -> errorBundle("未知 provider 方法：$method")
