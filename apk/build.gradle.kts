@@ -22,6 +22,9 @@ val hasReleaseSigning = listOf(
     releaseKeyPassword,
 ).all { !it.isNullOrBlank() }
 
+// 独立构建（ADR-0016）：共享库即根项目（":"），SDK 走 Maven 构件，版本见 gradle.properties。
+val lifehubSdkVersion = providers.gradleProperty("lifehubSdkVersion").get()
+
 android {
     namespace = "com.lifehub.plugin.memo.apk"
     compileSdk = 36
@@ -72,8 +75,8 @@ kotlin {
 }
 
 dependencies {
-    implementation(project(":plugins:memo"))
-    implementation(project(":plugin-api"))
-    implementation(project(":plugin-runtime"))
+    implementation(project(":"))
+    implementation("com.lifehub:plugin-api:$lifehubSdkVersion")
+    implementation("com.lifehub:plugin-runtime:$lifehubSdkVersion")
     implementation(libs.kotlinx.serialization.json)
 }
