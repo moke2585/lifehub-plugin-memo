@@ -9,13 +9,15 @@ import com.lifehub.pluginapi.PluginHostProtocol
 /**
  * 通知宿主重新排程定时提醒。
  *
- * 宿主 authority 带构建后缀（debug 为 `.debug`），因此按 action 查询而不是写死；
+ * 同时安装 release / debug 宿主时，按发起调用的宿主包名选择对应 provider；
  * 失败时静默忽略：宿主会在下次启动、开机或到点时自行校正。
  */
 internal object HostScheduleClient {
 
-    fun requestSync(context: Context) {
-        val authority = resolveAuthority(context) ?: return
+    private val HOST_PACKAGES = listOf("com.lifehub.app", "com.lifehub.app.debug")
+
+    fun requestSync(context: Context, hostPackage: String? = null) {
+        val authority = resolveAuthority(context, hostPackage) ?: return
         runCatching {
             context.contentResolver.call(
                 Uri.parse("content://$authority"),
@@ -26,11 +28,29 @@ internal object HostScheduleClient {
         }
     }
 
-    private fun resolveAuthority(context: Context): String? {
+    private fun resolveAuthority(context: Context, hostPackage: String?): String? {
         val intent = Intent(PluginHostProtocol.ACTION_PROVIDER)
         @Suppress("DEPRECATION")
         val providers = context.packageManager
             .queryIntentContentProviders(intent, PackageManager.MATCH_ALL)
-        return providers.firstOrNull()?.providerInfo?.authority
+            .mapNotNull { info ->
+                val authority = info.providerInfo?.authority ?: return@mapNotNull null
+                info.providerInfo.packageName to authority
+            }
+        return selectHostAuthority(providers, hostPackage)
+    }
+
+    /** 优先调用方宿主；缺少匹配时回退到已知宿主包名，不调用未知 provider。 */
+    internal fun selectHostAuthority(
+        providers: List<Pair<String, String>>,
+        hostPackage: String?,
+    ): String? {
+        if (hostPackage != null) {
+            providers.firstOrNull { it.first == hostPackage }?.let { return it.second }
+        }
+        HOST_PACKAGES.forEach { known ->
+            providers.firstOrNull { it.first == known }?.let { return it.second }
+        }
+        return null
     }
 }
