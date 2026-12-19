@@ -7,7 +7,7 @@
 | 插件 ID | `com.lifehub.plugin.memo` |
 | APK 包名 | `com.lifehub.plugin.memo` |
 | Provider authority | `com.lifehub.plugin.memo.provider` |
-| 版本 | 1.2.4（versionCode 7） |
+| 版本 | 1.3.0（versionCode 8） |
 | 插件 SDK | 1（`minHostVersion=12`） |
 | 数据 schema | 1 |
 | 页面 | 5 |

@@ -33,8 +33,8 @@ android {
         applicationId = "com.lifehub.plugin.memo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.2.4"
+        versionCode = 8
+        versionName = "1.3.0"
     }
 
     signingConfigs {
