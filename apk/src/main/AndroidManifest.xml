@@ -10,6 +10,7 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@drawable/ic_plugin_launcher"
         android:label="@string/plugin_name">
 
         <meta-data
