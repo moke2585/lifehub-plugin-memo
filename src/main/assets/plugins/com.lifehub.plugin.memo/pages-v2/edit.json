@@ -73,6 +73,64 @@
     },
     {
       "type": "section",
+      "title": "重复与提醒",
+      "children": [
+        {
+          "type": "chips",
+          "id": "repeat",
+          "label": "重复规则",
+          "options": [
+            {
+              "label": "不重复",
+              "value": "none"
+            },
+            {
+              "label": "每天",
+              "value": "daily"
+            },
+            {
+              "label": "每周",
+              "value": "weekly"
+            },
+            {
+              "label": "每月",
+              "value": "monthly"
+            }
+          ],
+          "defaultValue": "none"
+        },
+        {
+          "type": "dateWheel",
+          "id": "remindDate",
+          "label": "单次提醒日期",
+          "allowEmpty": true,
+          "emptyLabel": "不设置提醒"
+        },
+        {
+          "type": "when",
+          "condition": {
+            "type": "notEmpty",
+            "inputId": "remindDate"
+          },
+          "children": [
+            {
+              "type": "timePicker",
+              "id": "remindTime",
+              "label": "提醒时间",
+              "defaultValue": "09:00"
+            }
+          ]
+        },
+        {
+          "type": "banner",
+          "tone": "info",
+          "title": "重复与提醒",
+          "message": "重复任务完成后会自动生成下一期并重置子任务勾选；单次提醒到点由宿主发送一次通知，清除提醒日期即可取消。"
+        }
+      ]
+    },
+    {
+      "type": "section",
       "title": "说明与图标",
       "children": [
         {
@@ -130,6 +188,25 @@
             "⭐"
           ],
           "defaultValue": "📝"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "子任务",
+      "children": [
+        {
+          "type": "text",
+          "text": "保存任务后可管理子任务清单；任务列表与首页摘要会显示子任务完成率。"
+        },
+        {
+          "type": "button",
+          "label": "管理子任务",
+          "emphasis": "secondary",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.memo.open_subtasks"
+          }
         }
       ]
     },
@@ -199,6 +276,53 @@
       },
       {
         "type": "section",
+        "title": "重复与提醒",
+        "children": [
+          {
+            "type": "chips",
+            "id": "repeat",
+            "label": "重复规则",
+            "options": [
+              {
+                "label": "不重复",
+                "value": "none"
+              },
+              {
+                "label": "每天",
+                "value": "daily"
+              },
+              {
+                "label": "每周",
+                "value": "weekly"
+              },
+              {
+                "label": "每月",
+                "value": "monthly"
+              }
+            ],
+            "defaultValue": "none"
+          },
+          {
+            "type": "dateWheel",
+            "id": "remindDate",
+            "label": "单次提醒日期",
+            "allowEmpty": true,
+            "emptyLabel": "不设置提醒"
+          },
+          {
+            "type": "timePicker",
+            "id": "remindTime",
+            "label": "提醒时间",
+            "defaultValue": "09:00"
+          },
+          {
+            "type": "text",
+            "text": "重复任务完成后会自动生成下一期并重置子任务勾选；单次提醒到点由宿主发送一次通知，清除提醒日期即可取消。"
+          }
+        ]
+      },
+      {
+        "type": "section",
         "title": "说明与图标",
         "children": [
           {
@@ -256,6 +380,25 @@
               "⭐"
             ],
             "defaultValue": "📝"
+          }
+        ]
+      },
+      {
+        "type": "section",
+        "title": "子任务",
+        "children": [
+          {
+            "type": "text",
+            "text": "保存任务后可管理子任务清单；任务列表与首页摘要会显示子任务完成率。"
+          },
+          {
+            "type": "button",
+            "label": "管理子任务",
+            "emphasis": "secondary",
+            "action": {
+              "type": "host",
+              "actionId": "com.lifehub.plugin.memo.open_subtasks"
+            }
           }
         ]
       },

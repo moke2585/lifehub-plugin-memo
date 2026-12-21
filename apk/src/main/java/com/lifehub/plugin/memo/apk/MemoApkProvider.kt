@@ -87,9 +87,9 @@ class MemoApkProvider : ContentProvider() {
                             },
                         ),
                     )
-                    // 提醒设置变更后通知宿主重新排程；宿主只异步查询，不会回调本 provider。
+                    // 提醒设置、任务保存/完成等变更后通知宿主重新排程；宿主只异步查询，不会回调本 provider。
                     if (request.actionId in MemoPlugin.SCHEDULE_SYNC_ACTION_IDS &&
-                        result is PluginActionResult.Refresh
+                        (result is PluginActionResult.Refresh || result is PluginActionResult.Navigate)
                     ) {
                         HostScheduleClient.requestSync(requireNotNull(context), callerPackage)
                     }

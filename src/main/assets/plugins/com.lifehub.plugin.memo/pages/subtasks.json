@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "pageId": "subtasks",
+  "title": "子任务",
+  "nodes": [
+    {
+      "type": "metrics",
+      "sourceId": "memo_subtasks"
+    },
+    {
+      "type": "section",
+      "title": "添加或重命名",
+      "children": [
+        {
+          "type": "input",
+          "id": "subtaskTitle",
+          "label": "子任务内容",
+          "placeholder": "例如：整理发票"
+        },
+        {
+          "type": "button",
+          "label": "保存子任务",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.memo.save_subtask"
+          }
+        },
+        {
+          "type": "text",
+          "text": "在下方列表点击子任务可切换完成状态；点“重命名”可修改已有子任务。"
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "子任务清单",
+      "children": [
+        {
+          "type": "recordList",
+          "sourceId": "memo_subtasks",
+          "emptyTitle": "暂无子任务",
+          "emptyMessage": "在上方输入内容并点“保存子任务”。"
+        }
+      ]
+    },
+    {
+      "type": "button",
+      "label": "返回任务列表",
+      "emphasis": "secondary",
+      "action": {
+        "type": "navigate",
+        "pageId": "list"
+      }
+    }
+  ]
+}

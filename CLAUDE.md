@@ -9,7 +9,7 @@ LifeHub 第一方任务清单插件，以独立 headless APK 分发。宿主渲�
 - 插件 ID / APK 包名：`com.lifehub.plugin.memo`
 - Provider authority：`com.lifehub.plugin.memo.provider`
 - 版本 1.3.1（versionCode 9），数据 schema 1
-- 页面 5，action 19
+- 页面 6，action 23
 - 能力：`ui.action`、`storage.private`、`notification.schedule`
 - APK 协议 v1（内联，不使用分片）
 
@@ -20,7 +20,8 @@ LifeHub 第一方任务清单插件，以独立 headless APK 分发。宿主渲�
 | `build.gradle.kts` | `:plugins:memo` 共享库 |
 | `src/main/java/com/lifehub/app/plugins/MemoPlugin.kt` | 模块入口、action/data handler、任务模型 |
 | `src/main/assets/plugins/com.lifehub.plugin.memo/manifest.json` | manifest、页面、快捷创建、小组件、搜索 |
-| `src/main/assets/plugins/com.lifehub.plugin.memo/pages-v2/*.json` | 5 个声明式页面（v2 源文件，唯一手写来源） |
+| `src/main/assets/plugins/com.lifehub.plugin.memo/pages-v2/*.json` | 6 个声明式页面（v2 源文件，唯一手写来源） |
+| `src/main/assets/plugins/com.lifehub.plugin.memo/pages-v2/subtasks.json` | 子任务管理页（添加、重命名、勾选、删除、完成率） |
 | `src/main/assets/plugins/com.lifehub.plugin.memo/pages/*.json` | 由宿主 `tools/generate_v1_pages.py` 生成，不要手工编辑 |
 | `src/test/java/com/lifehub/app/plugins/MemoPluginTest.kt` | 44 项单元测试 |
 | `src/test/java/com/lifehub/app/plugins/MemoAiToolTest.kt` | 11 项 AI 工具测试 |
@@ -34,8 +35,9 @@ LifeHub 第一方任务清单插件，以独立 headless APK 分发。宿主渲�
 
 | 集合 | 内容 |
 |---|---|
-| `memos` | 任务、截止日期、优先级、图标、置顶 |
+| `memos` | 任务、截止日期、优先级、图标、置顶、重复规则、单次提醒、子任务 |
 | `memos_trash` | 30 天回收站 |
+| `memo_settings` | 每日提醒开关/时间/内容与逾期自动完成设置 |
 
 APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交换 `PluginDataSnapshot`。宿主当前没有任务清单自动迁移器，旧内置任务数据通过**旧备份导入**（宿主 `PluginBackupManager` 的 `collections` → 快照桥接）迁移。
 
@@ -71,6 +73,9 @@ APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交
 - 快速添加只保留输入框，键盘搜索/完成键触发 `quick_add`；筛选与排序是同一行的两个 `selector`。
 - 每日提醒：设置保存在 `memo_settings` 集合（单条 `id: default`），页面用 `memo_settings` 数据源展示当前值并通过 `fieldValues` 回填控件，控件各自触发 `set_reminder_*` 动作即时保存；`querySchedule` / `runScheduledTask` 供宿主调度器调用，保存后通过 `HostScheduleClient` 调宿主 `scheduleSync` 重新排程。入口是列表页顶栏的 `settings` 齿轮图标。
 - 逾期任务自动完成：同一份 `memo_settings` 里的 `autoCompleteOverdue`（默认关闭），由 `set_auto_complete_overdue` 动作修改；`loadTasks` / `loadSummary` 读取前调用 `autoCompleteOverdue` 把已过截止日期的未完成任务标记为已完成。
+- 重复任务：任务 payload 的 `repeat` 为 `none/daily/weekly/monthly`；`complete` 与逾期自动完成调用 `completeTaskRecord`，在原任务写入 `spawnedNextId` 并生成下一期（重置子任务勾选状态），保证重复点击/撤销后再完成幂等。
+- 任务级单次提醒：payload 的 `remindAt` / `remindedAt`；`querySchedule` 取每日提醒与未触发任务提醒的最早时间，`runScheduledTask` 触发后写 `remindedAt` 防重复；每日提醒用 `lastDailyFiredDate` 防止与任务提醒合并调度时重复发送。
+- 子任务：payload 的 `subtasks`（`id/title/done`），独立 `subtasks` 页面通过 `memo_subtasks` 数据源与 `open_subtasks` / `save_subtask` / `toggle_subtask` / `delete_subtask` 动作管理；列表卡片用 `progress` / `progressLabel` 展示完成率，摘要数据源在存在子任务时追加「子任务完成」指标。
 - 列表滑动完成/删除的 `swipePositionalThreshold` 为 0.4（宿主默认 0.6）。
 - `parseQuickAdd` 保留时间文本并放回标题；支持 日常、N天后、周末、月底、大后天 等令牌；「日常」前缀覆盖解析出的日期。
 - `quickAdd` 在未写日期时按当前筛选给默认值（今天、7 天内 → 今天截止），成功后回显解析结果并提供撤销。
@@ -79,7 +84,7 @@ APK 使用自有 SQLite；宿主备份通过 `exportBackup` / `importBackup` 交
 
 - 修改任务字段时保持 `MemoPlugin` 与 `MemoApkStorage` 的快照 schema 一致。
 - 不要改变集合名 `memos` / `memos_trash`，除非提供迁移。
-- 日常任务倍率、置顶、回收站状态都在 payload 内，新增字段要兼容旧数据。
+- 日常任务倍率、置顶、回收站状态、重复规则、提醒与子任务都在 payload 内，新增字段带默认值以兼容旧数据（dataSchemaVersion 仍为 1）。
 - 不要把宿主 Compose 或市场逻辑引入本模块。
 - 协议 v1 不要使用分片；如需大响应，先升级协议并同步宿主。
 
