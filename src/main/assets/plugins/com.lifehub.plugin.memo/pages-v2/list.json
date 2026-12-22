@@ -46,6 +46,7 @@
           "id": "quick",
           "label": "快速添加",
           "placeholder": "例如：明天 18:00 交报告 p5",
+          "help": "右滑完成 · 左滑删除 · 点图标提升倍率",
           "action": {
             "type": "host",
             "actionId": "com.lifehub.plugin.memo.quick_add"
@@ -109,10 +110,6 @@
               }
             }
           ]
-        },
-        {
-          "type": "text",
-          "text": "右滑完成 · 左滑删除 · 点图标提升倍率"
         }
       ],
       "secondary": [

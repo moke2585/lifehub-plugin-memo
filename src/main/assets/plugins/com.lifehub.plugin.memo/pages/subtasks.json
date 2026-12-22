@@ -24,16 +24,13 @@
             "type": "host",
             "actionId": "com.lifehub.plugin.memo.save_subtask"
           }
-        },
-        {
-          "type": "text",
-          "text": "在下方列表点击子任务可切换完成状态；点“重命名”可修改已有子任务。"
         }
       ]
     },
     {
       "type": "section",
       "title": "子任务清单",
+      "help": "在下方列表点击子任务可切换完成状态；点“重命名”可修改已有子任务。",
       "children": [
         {
           "type": "recordList",
