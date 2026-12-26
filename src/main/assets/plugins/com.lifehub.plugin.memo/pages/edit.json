@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "edit",
   "title": "任务编辑",
   "nodes": [
@@ -13,7 +13,11 @@
           "label": "标题",
           "required": true,
           "placeholder": "要完成什么",
-          "autofocus": true
+          "autofocus": true,
+          "validation": {
+            "maxLength": 100,
+            "message": "标题最多 100 个字"
+          }
         },
         {
           "type": "chips",
@@ -90,10 +94,19 @@
           "emptyLabel": "不设置提醒"
         },
         {
-          "type": "timePicker",
-          "id": "remindTime",
-          "label": "提醒时间",
-          "defaultValue": "09:00"
+          "type": "when",
+          "condition": {
+            "type": "notEmpty",
+            "inputId": "remindDate"
+          },
+          "children": [
+            {
+              "type": "timePicker",
+              "id": "remindTime",
+              "label": "提醒时间",
+              "defaultValue": "09:00"
+            }
+          ]
         }
       ]
     },

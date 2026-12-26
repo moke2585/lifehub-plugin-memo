@@ -61,8 +61,7 @@ lifehub-plugin-memo/
 ├── src/main/assets/plugins/com.lifehub.plugin.memo/
 │   ├── manifest.json
 │   ├── ai_tools.json
-│   ├── pages-v2/*.json               # v2 源文件（唯一手写来源）
-│   └── pages/*.json                  # 由宿主 tools/generate_v1_pages.py 生成
+│   └── pages/*.json                  # 纯 v2 单轨页面源文件
 ├── src/test/java/com/lifehub/app/plugins/
 │   ├── MemoPluginTest.kt
 │   ├── MemoFeatureTest.kt

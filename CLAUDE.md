@@ -20,9 +20,8 @@ LifeHub 第一方任务清单插件，以独立 headless APK 分发。宿主渲�
 | `build.gradle.kts` | `:plugins:memo` 共享库 |
 | `src/main/java/com/lifehub/app/plugins/MemoPlugin.kt` | 模块入口、action/data handler、任务模型 |
 | `src/main/assets/plugins/com.lifehub.plugin.memo/manifest.json` | manifest、页面、快捷创建、小组件、搜索 |
-| `src/main/assets/plugins/com.lifehub.plugin.memo/pages-v2/*.json` | 6 个声明式页面（v2 源文件，唯一手写来源） |
-| `src/main/assets/plugins/com.lifehub.plugin.memo/pages-v2/subtasks.json` | 子任务管理页（添加、重命名、勾选、删除、完成率） |
-| `src/main/assets/plugins/com.lifehub.plugin.memo/pages/*.json` | 由宿主 `tools/generate_v1_pages.py` 生成，不要手工编辑 |
+| `src/main/assets/plugins/com.lifehub.plugin.memo/pages/*.json` | 6 个声明式页面（纯 v2 单轨源文件） |
+| `src/main/assets/plugins/com.lifehub.plugin.memo/pages/subtasks.json` | 子任务管理页（添加、重命名、勾选、删除、完成率） |
 | `src/test/java/com/lifehub/app/plugins/MemoPluginTest.kt` | 44 项单元测试 |
 | `src/test/java/com/lifehub/app/plugins/MemoAiToolTest.kt` | 11 项 AI 工具测试 |
 | `src/test/java/com/lifehub/app/plugins/MemoPackageValidationTest.kt` | 包自检（dev-harness 校验 manifest 与页面 schema） |

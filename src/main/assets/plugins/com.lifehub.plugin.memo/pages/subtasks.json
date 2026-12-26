@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "subtasks",
   "title": "子任务",
   "nodes": [
@@ -15,7 +15,11 @@
           "type": "input",
           "id": "subtaskTitle",
           "label": "子任务内容",
-          "placeholder": "例如：整理发票"
+          "placeholder": "例如：整理发票",
+          "validation": {
+            "maxLength": 100,
+            "message": "子任务最多 100 个字"
+          }
         },
         {
           "type": "button",

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "pageId": "list",
   "title": "任务清单",
   "topBarActions": [
@@ -38,85 +38,93 @@
   ],
   "nodes": [
     {
-      "type": "input",
-      "id": "quick",
-      "label": "快速添加",
-      "placeholder": "例如：明天 18:00 交报告 p5",
-      "help": "右滑完成 · 左滑删除 · 点图标提升倍率",
-      "action": {
-        "type": "host",
-        "actionId": "com.lifehub.plugin.memo.quick_add"
-      }
-    },
-    {
-      "type": "row",
-      "children": [
+      "type": "pane",
+      "primaryWeight": 0.4,
+      "primary": [
         {
-          "type": "selector",
-          "id": "filter",
-          "icon": "filter",
-          "label": "筛选",
-          "options": [
-            {
-              "label": "全部",
-              "value": "all"
-            },
-            {
-              "label": "今天",
-              "value": "today"
-            },
-            {
-              "label": "7 天内",
-              "value": "week"
-            },
-            {
-              "label": "已逾期",
-              "value": "overdue"
-            },
-            {
-              "label": "日常",
-              "value": "daily"
-            }
-          ],
-          "defaultValue": "all",
+          "type": "input",
+          "id": "quick",
+          "label": "快速添加",
+          "placeholder": "例如：明天 18:00 交报告 p5",
+          "help": "右滑完成 · 左滑删除 · 点图标提升倍率",
           "action": {
             "type": "host",
-            "actionId": "com.lifehub.plugin.memo.set_filter"
+            "actionId": "com.lifehub.plugin.memo.quick_add"
           }
         },
         {
-          "type": "selector",
-          "id": "sort",
-          "icon": "sort",
-          "label": "排序",
-          "options": [
+          "type": "row",
+          "children": [
             {
-              "label": "紧急程度",
-              "value": "urgency"
+              "type": "selector",
+              "id": "filter",
+              "icon": "filter",
+              "label": "筛选",
+              "options": [
+                {
+                  "label": "全部",
+                  "value": "all"
+                },
+                {
+                  "label": "今天",
+                  "value": "today"
+                },
+                {
+                  "label": "7 天内",
+                  "value": "week"
+                },
+                {
+                  "label": "已逾期",
+                  "value": "overdue"
+                },
+                {
+                  "label": "日常",
+                  "value": "daily"
+                }
+              ],
+              "defaultValue": "all",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.set_filter"
+              }
             },
             {
-              "label": "最近",
-              "value": "recent"
+              "type": "selector",
+              "id": "sort",
+              "icon": "sort",
+              "label": "排序",
+              "options": [
+                {
+                  "label": "紧急程度",
+                  "value": "urgency"
+                },
+                {
+                  "label": "最近",
+                  "value": "recent"
+                }
+              ],
+              "defaultValue": "urgency",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.set_sort"
+              }
             }
-          ],
-          "defaultValue": "urgency",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.memo.set_sort"
+          ]
+        }
+      ],
+      "secondary": [
+        {
+          "type": "recordList",
+          "sourceId": "memo_entries",
+          "emptyTitle": "暂无任务",
+          "emptyMessage": "新建一个任务，设置截止日期，或作为日常任务持续跟进。",
+          "emptyActionLabel": "新建任务",
+          "emptyAction": {
+            "type": "navigate",
+            "pageId": "edit"
           }
         }
       ]
-    },
-    {
-      "type": "recordList",
-      "sourceId": "memo_entries",
-      "emptyTitle": "暂无任务",
-      "emptyMessage": "新建一个任务，设置截止日期，或作为日常任务持续跟进。",
-      "emptyActionLabel": "新建任务",
-      "emptyAction": {
-        "type": "navigate",
-        "pageId": "edit"
-      }
     }
   ]
 }
