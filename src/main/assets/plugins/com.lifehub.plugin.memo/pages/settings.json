@@ -9,74 +9,188 @@
     },
     {
       "type": "section",
-      "title": "每日提醒",
+      "title": "每日定时提醒",
+      "help": "所有修改即时生效并同步到宿主闹钟；没有符合条件的未完成任务时会自动静默跳过，不会打扰你。",
       "children": [
         {
           "type": "switch",
           "id": "remindEnabled",
           "label": "开启每日提醒",
+          "defaultValue": false,
           "action": {
             "type": "host",
             "actionId": "com.lifehub.plugin.memo.set_reminder_enabled"
           }
         },
         {
-          "type": "timePicker",
-          "id": "remindTime",
-          "label": "提醒时间",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.memo.set_reminder_time"
-          }
+          "type": "when",
+          "condition": {
+            "type": "equals",
+            "inputId": "remindEnabled",
+            "value": "true"
+          },
+          "children": [
+            {
+              "type": "segmented",
+              "id": "remindDays",
+              "defaultValue": "everyday",
+              "options": [
+                {
+                  "label": "每天",
+                  "value": "everyday"
+                },
+                {
+                  "label": "工作日",
+                  "value": "weekdays"
+                },
+                {
+                  "label": "周末",
+                  "value": "weekends"
+                }
+              ],
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.set_reminder_days"
+              }
+            },
+            {
+              "type": "timePicker",
+              "id": "remindTime",
+              "label": "提醒时间",
+              "defaultValue": "09:00",
+              "help": "修改时间后，若今天的新时间尚未到达，今天就会按新时间提醒。",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.set_reminder_time"
+              }
+            },
+            {
+              "type": "chips",
+              "id": "remindTimePreset",
+              "label": "常用时段",
+              "options": [
+                {
+                  "label": "早安 08:30",
+                  "value": "08:30"
+                },
+                {
+                  "label": "上班 09:00",
+                  "value": "09:00"
+                },
+                {
+                  "label": "午休 12:30",
+                  "value": "12:30"
+                },
+                {
+                  "label": "下班 18:00",
+                  "value": "18:00"
+                },
+                {
+                  "label": "睡前 21:00",
+                  "value": "21:00"
+                }
+              ],
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.set_reminder_time_preset"
+              }
+            },
+            {
+              "type": "segmented",
+              "id": "remindMode",
+              "defaultValue": "urgent_plus_top_n",
+              "options": [
+                {
+                  "label": "最高紧急",
+                  "value": "urgent_only"
+                },
+                {
+                  "label": "排行前 N",
+                  "value": "top_n"
+                },
+                {
+                  "label": "紧急 + 其余",
+                  "value": "urgent_plus_top_n"
+                }
+              ],
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.set_reminder_mode"
+              }
+            },
+            {
+              "type": "when",
+              "condition": {
+                "type": "in",
+                "inputId": "remindMode",
+                "values": [
+                  "top_n",
+                  "urgent_plus_top_n"
+                ]
+              },
+              "children": [
+                {
+                  "type": "slider",
+                  "id": "remindTopN",
+                  "label": "排行前几名",
+                  "min": 1,
+                  "max": 5,
+                  "step": 1,
+                  "defaultValue": 3,
+                  "unit": "名",
+                  "action": {
+                    "type": "host",
+                    "actionId": "com.lifehub.plugin.memo.set_reminder_top_n"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "button",
+              "label": "预览当前提醒内容",
+              "emphasis": "secondary",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.preview_reminder"
+              }
+            }
+          ]
         }
       ]
     },
     {
       "type": "section",
-      "title": "提醒内容",
-      "help": "修改即时生效；到点由宿主唤醒本插件生成提醒，没有符合条件的未完成任务时不会发送通知。",
+      "title": "新任务默认提醒",
+      "help": "对快速添加和 AI 新建的「带截止日期任务」自动挂上单次提醒，提醒时刻跟随上方时间（默认 09:00）；若快速添加里写了具体时刻（如 18:00），优先按你写的时刻提醒。",
       "children": [
         {
           "type": "segmented",
-          "id": "remindMode",
+          "id": "defaultTaskRemind",
+          "defaultValue": "none",
           "options": [
             {
-              "label": "最高紧急",
-              "value": "urgent_only"
+              "label": "不自动提醒",
+              "value": "none"
             },
             {
-              "label": "前 N 名",
-              "value": "top_n"
+              "label": "截止当天",
+              "value": "same_day"
             },
             {
-              "label": "紧急 + 其余",
-              "value": "urgent_plus_top_n"
+              "label": "提前 1 天",
+              "value": "day_before"
             }
           ],
           "action": {
             "type": "host",
-            "actionId": "com.lifehub.plugin.memo.set_reminder_mode"
-          }
-        },
-        {
-          "type": "slider",
-          "id": "remindTopN",
-          "label": "排行前几名",
-          "min": 1,
-          "max": 5,
-          "step": 1,
-          "defaultValue": 3,
-          "unit": "名",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.memo.set_reminder_top_n"
+            "actionId": "com.lifehub.plugin.memo.set_default_task_remind"
           }
         }
       ]
     },
     {
       "type": "section",
-      "title": "任务",
+      "title": "任务自动化",
       "children": [
         {
           "type": "switch",

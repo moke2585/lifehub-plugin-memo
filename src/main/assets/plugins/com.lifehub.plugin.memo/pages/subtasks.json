@@ -4,54 +4,87 @@
   "title": "子任务",
   "nodes": [
     {
-      "type": "metrics",
-      "sourceId": "memo_subtasks"
-    },
-    {
-      "type": "section",
-      "title": "添加或重命名",
-      "children": [
+      "type": "pane",
+      "primaryWeight": 0.4,
+      "primary": [
         {
-          "type": "input",
-          "id": "subtaskTitle",
-          "label": "子任务内容",
-          "placeholder": "例如：整理发票",
-          "validation": {
-            "maxLength": 100,
-            "message": "子任务最多 100 个字"
-          }
+          "type": "metrics",
+          "sourceId": "memo_subtasks"
         },
         {
-          "type": "button",
-          "label": "保存子任务",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.memo.save_subtask"
-          }
-        }
-      ]
-    },
-    {
-      "type": "section",
-      "title": "子任务清单",
-      "help": "在下方列表点击子任务可切换完成状态；点“重命名”可修改已有子任务。",
-      "children": [
-        {
-          "type": "recordList",
+          "type": "actionButton",
           "sourceId": "memo_subtasks",
-          "emptyTitle": "暂无子任务",
-          "emptyMessage": "在上方输入内容并点“保存子任务”。"
+          "fallbackLabel": ""
+        },
+        {
+          "type": "section",
+          "title": "快速添加或重命名",
+          "help": "按键盘完成/搜索键即可连续添加；用分号「；」隔开可一次批量添加多条。点列表项三点菜单「重命名」后可修改内容，点上方「取消重命名」可随时退出。",
+          "children": [
+            {
+              "type": "input",
+              "id": "subtaskTitle",
+              "label": "子任务内容",
+              "placeholder": "例如：整理发票；核对金额（回车连加）",
+              "autofocus": true,
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.save_subtask"
+              },
+              "validation": {
+                "maxLength": 500,
+                "message": "单次输入最多 500 个字"
+              }
+            },
+            {
+              "type": "button",
+              "label": "保存子任务",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.save_subtask"
+              }
+            }
+          ]
+        },
+        {
+          "type": "row",
+          "children": [
+            {
+              "type": "button",
+              "label": "编辑主任务",
+              "emphasis": "secondary",
+              "action": {
+                "type": "host",
+                "actionId": "com.lifehub.plugin.memo.open_edit_from_subtasks"
+              }
+            },
+            {
+              "type": "button",
+              "label": "返回列表",
+              "emphasis": "secondary",
+              "action": {
+                "type": "navigate",
+                "pageId": "list"
+              }
+            }
+          ]
+        }
+      ],
+      "secondary": [
+        {
+          "type": "section",
+          "title": "子任务清单",
+          "help": "点击或右滑切换完成状态 · 左滑删除（支持撤销） · 三点菜单可上移、下移或重命名。",
+          "children": [
+            {
+              "type": "recordList",
+              "sourceId": "memo_subtasks",
+              "emptyTitle": "暂无子任务",
+              "emptyMessage": "在上方输入步骤并按键盘完成键即可连续添加。"
+            }
+          ]
         }
       ]
-    },
-    {
-      "type": "button",
-      "label": "返回任务列表",
-      "emphasis": "secondary",
-      "action": {
-        "type": "navigate",
-        "pageId": "list"
-      }
     }
   ]
 }

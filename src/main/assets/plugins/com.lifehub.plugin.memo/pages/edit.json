@@ -54,13 +54,20 @@
           "allowEmpty": true,
           "emptyLabel": "不设置（日常任务）",
           "help": "不设置截止日期即为日常任务；日常任务在列表中点击图标可提升一档倍率。"
+        },
+        {
+          "type": "switch",
+          "id": "pinned",
+          "label": "置顶此任务",
+          "defaultValue": false,
+          "help": "置顶任务在按紧急程度排序时固定显示在最上方。"
         }
       ]
     },
     {
       "type": "section",
       "title": "重复与提醒",
-      "help": "重复任务完成后会自动生成下一期并重置子任务勾选；单次提醒到点由宿主发送一次通知，清除提醒日期即可取消。",
+      "help": "重复任务完成后会自动生成下一期并重置子任务勾选；「截止当天 / 提前 1 天」会自动跟随上方截止日期变化，省去重复翻选日期。",
       "children": [
         {
           "type": "chips",
@@ -87,17 +94,64 @@
           "defaultValue": "none"
         },
         {
-          "type": "dateWheel",
-          "id": "remindDate",
-          "label": "单次提醒日期",
-          "allowEmpty": true,
-          "emptyLabel": "不设置提醒"
+          "type": "chips",
+          "id": "remindPreset",
+          "label": "单次提醒",
+          "options": [
+            {
+              "label": "不提醒",
+              "value": "none"
+            },
+            {
+              "label": "截止当天",
+              "value": "deadline_day"
+            },
+            {
+              "label": "提前 1 天",
+              "value": "deadline_before_1d"
+            },
+            {
+              "label": "今晚 19:00",
+              "value": "today_evening"
+            },
+            {
+              "label": "明早 09:00",
+              "value": "tomorrow_morning"
+            },
+            {
+              "label": "自定义",
+              "value": "custom"
+            }
+          ],
+          "defaultValue": "none"
         },
         {
           "type": "when",
           "condition": {
-            "type": "notEmpty",
-            "inputId": "remindDate"
+            "type": "equals",
+            "inputId": "remindPreset",
+            "value": "custom"
+          },
+          "children": [
+            {
+              "type": "dateWheel",
+              "id": "remindDate",
+              "label": "提醒日期",
+              "allowEmpty": true,
+              "emptyLabel": "请选择提醒日期"
+            }
+          ]
+        },
+        {
+          "type": "when",
+          "condition": {
+            "type": "in",
+            "inputId": "remindPreset",
+            "values": [
+              "deadline_day",
+              "deadline_before_1d",
+              "custom"
+            ]
           },
           "children": [
             {
@@ -107,6 +161,22 @@
               "defaultValue": "09:00"
             }
           ]
+        }
+      ]
+    },
+    {
+      "type": "section",
+      "title": "子任务",
+      "help": "填好标题后可直接进入子任务管理：新建或修改任务时会自动保存当前内容，不用先退回列表再找一遍。",
+      "children": [
+        {
+          "type": "button",
+          "label": "管理子任务",
+          "emphasis": "secondary",
+          "action": {
+            "type": "host",
+            "actionId": "com.lifehub.plugin.memo.open_subtasks"
+          }
         }
       ]
     },
@@ -169,22 +239,6 @@
             "⭐"
           ],
           "defaultValue": "📝"
-        }
-      ]
-    },
-    {
-      "type": "section",
-      "title": "子任务",
-      "help": "保存任务后可管理子任务清单；任务列表与首页摘要会显示子任务完成率。",
-      "children": [
-        {
-          "type": "button",
-          "label": "管理子任务",
-          "emphasis": "secondary",
-          "action": {
-            "type": "host",
-            "actionId": "com.lifehub.plugin.memo.open_subtasks"
-          }
         }
       ]
     },
