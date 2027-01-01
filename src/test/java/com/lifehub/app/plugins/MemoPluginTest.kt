@@ -763,17 +763,25 @@ class MemoPluginTest {
     @Test
     fun settingsSummaryBackfillsControlsWithSavedValues() {
         handle(MemoPlugin.ACTION_SET_REMINDER_ENABLED, mapOf("remindEnabled" to "true"))
+        handle(MemoPlugin.ACTION_SET_REMINDER_DAYS, mapOf("remindDays" to REMINDER_DAYS_WEEKDAYS))
         handle(MemoPlugin.ACTION_SET_REMINDER_TIME, mapOf("remindTime" to "08:30"))
         handle(MemoPlugin.ACTION_SET_REMINDER_MODE, mapOf("remindMode" to REMINDER_MODE_TOP_N))
         handle(MemoPlugin.ACTION_SET_REMINDER_TOP_N, mapOf("remindTopN" to "2"))
+        handle(
+            MemoPlugin.ACTION_SET_DEFAULT_TASK_REMIND,
+            mapOf("defaultTaskRemind" to DEFAULT_TASK_REMIND_DAY_BEFORE),
+        )
         handle(MemoPlugin.ACTION_SET_AUTO_COMPLETE_OVERDUE, mapOf("autoCompleteOverdue" to "true"))
 
         assertEquals(
             mapOf(
                 "remindEnabled" to "true",
+                "remindDays" to REMINDER_DAYS_WEEKDAYS,
                 "remindTime" to "08:30",
+                "remindTimePreset" to "08:30",
                 "remindMode" to REMINDER_MODE_TOP_N,
                 "remindTopN" to "2",
+                "defaultTaskRemind" to DEFAULT_TASK_REMIND_DAY_BEFORE,
                 "autoCompleteOverdue" to "true",
             ),
             loadSettings().fieldValues,

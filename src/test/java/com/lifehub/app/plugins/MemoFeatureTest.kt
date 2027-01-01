@@ -339,21 +339,27 @@ class MemoFeatureTest {
 
         val subtaskData = loadSubtasks(taskId)
         assertEquals(2, subtaskData.items.size)
+        // 待完成在前，已完成自动沉底。
+        assertEquals(listOf("联系工长", "买建材"), subtaskData.items.map { it.title })
         val doneItem = subtaskData.items.first { it.title == "买建材" }
         assertTrue(doneItem.completed)
         assertEquals("☑", doneItem.leadingText)
+        assertEquals("已完成（1）", doneItem.groupTitle)
         assertTrue(subtaskData.items.any { !it.completed && it.leadingText == "☐" })
-        val progressMetric = subtaskData.metrics.last()
+        val progressMetric = subtaskData.metrics.first { it.label == "子任务完成" }
         assertEquals("1/2", progressMetric.value)
         assertEquals(0.5f, progressMetric.ratio!!, 0.0001f)
         val doneItemActions = doneItem.actions.map { it.label }
         assertEquals(listOf("取消完成", "重命名", "删除"), doneItemActions)
+        assertEquals(0.4f, doneItem.swipeRightAction?.swipePositionalThreshold!!, 0.0001f)
+        assertEquals(0.4f, doneItem.swipeLeftAction?.swipePositionalThreshold!!, 0.0001f)
 
-        // 任务列表卡片显示子任务完成率与进度条数据。
+        // 任务列表卡片显示子任务完成率、进度条，并在三点菜单给出子任务直达入口。
         val card = loadItems().items.single()
         assertEquals(0.5f, card.progress!!, 0.0001f)
         assertEquals("1/2", card.progressLabel)
         assertTrue(card.subtitle.contains("子任务 1/2"))
+        assertTrue(card.actions.any { it.label == "子任务 1/2" })
 
         // 首页摘要数据源展示子任务完成率。
         val summary = loadSummary()
@@ -459,6 +465,282 @@ class MemoFeatureTest {
         assertEquals(REPEAT_DAILY, next.repeat)
     }
 
+    @Test
+    fun reminderScheduleDaysRespectWeekdaysAndWeekendsAndResetOnTimeChange() {
+        val zone = ZoneId.systemDefault()
+        // 2027-01-01 为周五，晚上 20:00 后工作日模式应直接跳到下周一 2027-01-04 09:00。
+        val fridayNight = LocalDateTime.of(2027, 1, 1, 20, 0)
+        val weekdayNext = MemoPlugin.nextReminderRunAt(
+            MemoSettings(
+                enabled = true,
+                hour = 9,
+                minute = 0,
+                scheduleDays = REMINDER_DAYS_WEEKDAYS,
+            ),
+            fridayNight,
+        )!!
+        assertEquals(
+            LocalDateTime.of(2027, 1, 4, 9, 0),
+            Instant.ofEpochMilli(weekdayNext).atZone(zone).toLocalDateTime(),
+        )
+
+        // 周末模式在周五晚应跳到周六 2027-01-02 09:00。
+        val weekendNext = MemoPlugin.nextReminderRunAt(
+            MemoSettings(
+                enabled = true,
+                hour = 9,
+                minute = 0,
+                scheduleDays = REMINDER_DAYS_WEEKENDS,
+            ),
+            fridayNight,
+        )!!
+        assertEquals(
+            LocalDateTime.of(2027, 1, 2, 9, 0),
+            Instant.ofEpochMilli(weekendNext).atZone(zone).toLocalDateTime(),
+        )
+
+        // 工作日模式在周六被唤醒时不会误发每日提醒。
+        handle(MemoPlugin.ACTION_SET_REMINDER_ENABLED, mapOf("remindEnabled" to "true"))
+        handle(MemoPlugin.ACTION_SET_REMINDER_DAYS, mapOf("remindDays" to REMINDER_DAYS_WEEKDAYS))
+        handle(MemoPlugin.ACTION_SET_REMINDER_TIME, mapOf("remindTime" to "09:00"))
+        save(title = "工作日待办", deadline = LocalDate.of(2027, 1, 2).toString())
+        val saturdayAtNine = LocalDateTime.of(2027, 1, 2, 9, 0).atZone(zone).toInstant().toEpochMilli()
+        val satResult = MemoPlugin.runScheduledTask(storage, saturdayAtNine)
+        assertNull(satResult.notification)
+        assertEquals(
+            LocalDateTime.of(2027, 1, 4, 9, 0),
+            Instant.ofEpochMilli(satResult.nextRunAt).atZone(zone).toLocalDateTime(),
+        )
+
+        // 常用时段预设同步时间并清空今日已发记录。
+        val presetRes = handle(
+            MemoPlugin.ACTION_SET_REMINDER_TIME_PRESET,
+            mapOf("remindTimePreset" to "18:00"),
+        )
+        assertTrue(presetRes is PluginActionResult.Navigate)
+        presetRes as PluginActionResult.Navigate
+        assertEquals("settings", presetRes.pageId)
+        assertEquals("18:00", presetRes.params["remindTime"])
+        val settings = MemoPlugin.loadSettings(storage)
+        assertEquals(18, settings.hour)
+        assertEquals(0, settings.minute)
+        assertNull(settings.lastDailyFiredDate)
+    }
+
+    @Test
+    fun reminderPreviewShowsExpectedNotificationOrQuietHint() {
+        val disabled = handle(MemoPlugin.ACTION_PREVIEW_REMINDER)
+        assertTrue(disabled is PluginActionResult.ShowMessage)
+        assertTrue((disabled as PluginActionResult.ShowMessage).message.contains("尚未开启"))
+
+        handle(MemoPlugin.ACTION_SET_REMINDER_ENABLED, mapOf("remindEnabled" to "true"))
+        val emptyPreview = handle(MemoPlugin.ACTION_PREVIEW_REMINDER)
+        assertTrue(emptyPreview is PluginActionResult.ShowMessage)
+        assertTrue((emptyPreview as PluginActionResult.ShowMessage).message.contains("静默跳过"))
+
+        save(title = "提交报销单", deadline = LocalDate.now().toString())
+        val withTasks = handle(MemoPlugin.ACTION_PREVIEW_REMINDER)
+        assertTrue(withTasks is PluginActionResult.ShowMessage)
+        assertTrue((withTasks as PluginActionResult.ShowMessage).message.contains("提交报销单"))
+    }
+
+    @Test
+    fun taskRemindPresetsRejectPastTimesAndShowRemindedStatus() {
+        val deadline = LocalDate.now().plusDays(3)
+        // 无截止日期时不能选截止当天提醒。
+        assertTrue(
+            handle(
+                MemoPlugin.ACTION_SAVE,
+                mapOf("title" to "日常任务", "remindPreset" to REMIND_PRESET_DEADLINE_DAY),
+            ) is PluginActionResult.Failure,
+        )
+
+        // 选提前 1 天 + 10:30 自动绑定到截止前一天 10:30。
+        assertTrue(
+            handle(
+                MemoPlugin.ACTION_SAVE,
+                mapOf(
+                    "title" to "交税",
+                    "deadline" to deadline.toString(),
+                    "remindPreset" to REMIND_PRESET_DEADLINE_BEFORE_1D,
+                    "remindTime" to "10:30",
+                ),
+            ) is PluginActionResult.Navigate,
+        )
+        val memo = loadMemos().single()
+        val expectedRemindAt = deadline.minusDays(1).atTime(10, 30)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        assertEquals(expectedRemindAt, memo.remindAt)
+
+        // 再次进入编辑页时自动识别回填为 deadline_before_1d。
+        val editAction = loadItems().items.single().actions.first().action as PluginAction.Navigate
+        assertEquals(REMIND_PRESET_DEADLINE_BEFORE_1D, editAction.params["remindPreset"])
+
+        // 新设过去时间被温和拦截，防止保存后立刻弹窗。
+        val yesterday = LocalDate.now().minusDays(1).toString()
+        val pastAttempt = handle(
+            MemoPlugin.ACTION_SAVE,
+            mapOf(
+                "title" to "过时提醒",
+                "remindPreset" to REMIND_PRESET_CUSTOM,
+                "remindDate" to yesterday,
+                "remindTime" to "08:00",
+            ),
+        )
+        assertTrue(pastAttempt is PluginActionResult.Failure)
+        assertTrue((pastAttempt as PluginActionResult.Failure).message.contains("已过"))
+
+        // 触发提醒后列表副标题显示「已提醒」而非过期的提醒时间。
+        MemoPlugin.runScheduledTask(storage, expectedRemindAt)
+        val afterFiredItem = loadItems().items.single()
+        assertTrue(afterFiredItem.subtitle.contains("已提醒"))
+        assertFalse(afterFiredItem.subtitle.contains("提醒 10:30"))
+    }
+
+    @Test
+    fun quickAddSetsReminderFromParsedTimeAndDefaultTaskPolicy() {
+        val tomorrow = LocalDate.now().plusDays(1)
+        val withTime = handle(
+            MemoPlugin.ACTION_QUICK_ADD,
+            mapOf("quick" to "明天 18:00 交报告 p5"),
+        )
+        assertTrue(withTime is PluginActionResult.Refresh)
+        assertTrue((withTime as PluginActionResult.Refresh).message.orEmpty().contains("提醒"))
+        val reportMemo = loadMemos().first { it.title == "交报告 18:00" }
+        val expectedReportRemind = tomorrow.atTime(18, 0)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        assertEquals(expectedReportRemind, reportMemo.remindAt)
+
+        // 未写具体时间时，遵循全局「带截止日期任务默认提醒」策略。
+        handle(
+            MemoPlugin.ACTION_SET_DEFAULT_TASK_REMIND,
+            mapOf("defaultTaskRemind" to DEFAULT_TASK_REMIND_SAME_DAY),
+        )
+        val deadlineOnly = handle(
+            MemoPlugin.ACTION_QUICK_ADD,
+            mapOf("quick" to "后天 拿快递"),
+        )
+        assertTrue(deadlineOnly is PluginActionResult.Refresh)
+        assertTrue((deadlineOnly as PluginActionResult.Refresh).message.orEmpty().contains("提醒"))
+        val parcelMemo = loadMemos().first { it.title == "拿快递" }
+        val expectedParcelRemind = LocalDate.now().plusDays(2).atTime(9, 0)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
+        assertEquals(expectedParcelRemind, parcelMemo.remindAt)
+    }
+
+    @Test
+    fun openSubtasksAutoSavesNewTaskAndDraftChanges() {
+        // 新建任务填了标题即可直接进入子任务，无需先保存再回列表找任务。
+        val fromNew = handle(
+            MemoPlugin.ACTION_OPEN_SUBTASKS,
+            mapOf(
+                "title" to "出差准备",
+                "priority" to "4",
+                "pinned" to "true",
+            ),
+        )
+        assertTrue(fromNew is PluginActionResult.Navigate)
+        fromNew as PluginActionResult.Navigate
+        assertEquals("subtasks", fromNew.pageId)
+        val taskId = fromNew.params["id"]!!
+        val created = loadMemos().single()
+        assertEquals(taskId, created.id)
+        assertEquals("出差准备", created.title)
+        assertEquals(4, created.priority)
+        assertTrue(created.pinned)
+
+        // 编辑已有任务修改标题后直接进子任务，修改会被自动保存。
+        val fromEdit = handle(
+            MemoPlugin.ACTION_OPEN_SUBTASKS,
+            mapOf("id" to taskId, "title" to "上海出差准备"),
+        )
+        assertTrue(fromEdit is PluginActionResult.Navigate)
+        assertEquals("上海出差准备", loadMemos().single().title)
+    }
+
+    @Test
+    fun subtasksSupportBatchAddMoveUndoDeleteRenameCancelAndAllDoneCompletionFlow() {
+        save(title = "发布上线")
+        val taskId = loadMemos().single().id
+
+        // 分号隔开一次批量添加多条子任务。
+        val batch = handle(
+            MemoPlugin.ACTION_SAVE_SUBTASK,
+            mapOf("id" to taskId, "subtaskTitle" to "跑回归测试；更新日志；打标签"),
+        )
+        assertTrue(batch is PluginActionResult.Refresh)
+        batch as PluginActionResult.Refresh
+        assertTrue(batch.message.orEmpty().contains("3 条"))
+        assertTrue("subtaskTitle" in batch.clearInputIds)
+        assertEquals(
+            listOf("跑回归测试", "更新日志", "打标签"),
+            loadMemos().single().subtasks.map { it.title },
+        )
+
+        // 上移第 2 条到第 1 位。
+        val secondId = loadMemos().single().subtasks[1].id
+        assertTrue(
+            handle(
+                MemoPlugin.ACTION_MOVE_SUBTASK,
+                mapOf("id" to taskId, "subtaskId" to secondId, "direction" to "up"),
+            ) is PluginActionResult.Refresh,
+        )
+        assertEquals(
+            listOf("更新日志", "跑回归测试", "打标签"),
+            loadMemos().single().subtasks.map { it.title },
+        )
+
+        // 删除子任务支持撤销并精准回到原下标。
+        val deleted = handle(
+            MemoPlugin.ACTION_DELETE_SUBTASK,
+            mapOf("id" to taskId, "subtaskId" to secondId),
+        ) as PluginActionResult.Refresh
+        assertEquals("撤销", deleted.undoLabel)
+        val undoAction = deleted.undoAction as PluginAction.Host
+        assertEquals(MemoPlugin.ACTION_RESTORE_SUBTASK, undoAction.actionId)
+        assertEquals(2, loadMemos().single().subtasks.size)
+        assertTrue(handle(undoAction.actionId, undoAction.params) is PluginActionResult.Refresh)
+        assertEquals(
+            listOf("更新日志", "跑回归测试", "打标签"),
+            loadMemos().single().subtasks.map { it.title },
+        )
+
+        // 重命名模式显示明确状态与「取消重命名」主行动按钮。
+        val renameView = loadSubtasks(taskId, mapOf("subtaskId" to secondId))
+        assertEquals("正在重命名", renameView.metrics.first().label)
+        assertEquals("取消重命名", renameView.primaryAction?.label)
+        assertEquals("正在重命名…", renameView.items.first { it.id == secondId }.subtitle)
+
+        // 逐个勾选子任务，最后一条完成时触发「完成主任务」闭环提示与主按钮。
+        val allIds = loadMemos().single().subtasks.map { it.id }
+        val r1 = handle(MemoPlugin.ACTION_TOGGLE_SUBTASK, mapOf("id" to taskId, "subtaskId" to allIds[0])) as PluginActionResult.Refresh
+        assertNull(r1.undoAction)
+        val r2 = handle(MemoPlugin.ACTION_TOGGLE_SUBTASK, mapOf("id" to taskId, "subtaskId" to allIds[1])) as PluginActionResult.Refresh
+        assertNull(r2.undoAction)
+        val r3 = handle(MemoPlugin.ACTION_TOGGLE_SUBTASK, mapOf("id" to taskId, "subtaskId" to allIds[2])) as PluginActionResult.Refresh
+        assertEquals("完成主任务", r3.undoLabel)
+        assertEquals(
+            PluginAction.Host(MemoPlugin.ACTION_COMPLETE, mapOf("id" to taskId)),
+            r3.undoAction,
+        )
+
+        val allDoneView = loadSubtasks(taskId)
+        assertEquals("子任务已全完成 · 标记主任务完成", allDoneView.primaryAction?.label)
+
+        // 从子任务页直接回编辑页，保留任务数据。
+        val backToEdit = handle(MemoPlugin.ACTION_OPEN_EDIT_FROM_SUBTASKS, mapOf("id" to taskId))
+        assertTrue(backToEdit is PluginActionResult.Navigate)
+        backToEdit as PluginActionResult.Navigate
+        assertEquals("edit", backToEdit.pageId)
+        assertEquals("发布上线", backToEdit.params["title"])
+    }
+
     private fun save(
         title: String,
         body: String = "",
@@ -532,7 +814,10 @@ class MemoFeatureTest {
                 ),
             )
 
-    private fun loadSubtasks(taskId: String): PluginDataResult =
+    private fun loadSubtasks(
+        taskId: String,
+        extraParams: Map<String, String> = emptyMap(),
+    ): PluginDataResult =
         MemoPlugin.dataHandlers
             .getValue(dataSourceKey(MemoPlugin.PLUGIN_ID, MemoPlugin.SOURCE_SUBTASKS))
             .load(
@@ -541,7 +826,7 @@ class MemoFeatureTest {
                         pluginId = MemoPlugin.PLUGIN_ID,
                         pageId = "subtasks",
                         sourceId = MemoPlugin.SOURCE_SUBTASKS,
-                        params = mapOf("id" to taskId),
+                        params = mapOf("id" to taskId) + extraParams,
                     ),
                     storage = storage,
                 ),
