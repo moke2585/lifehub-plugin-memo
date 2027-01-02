@@ -1,0 +1,16 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CyclomaticComplexMethod:MemoPlugin.kt$MemoPlugin$internal fun parseQuickAdd(raw: String, today: LocalDate): QuickAddResult?</ID>
+    <ID>CyclomaticComplexMethod:MemoPlugin.kt$MemoPlugin$internal fun persistMemoFromParams( storage: PluginStorage, params: Map&lt;String, String&gt;, ): Pair&lt;MemoEntry?, String?&gt;</ID>
+    <ID>CyclomaticComplexMethod:MemoPlugin.kt$MemoPlugin$internal fun toDataItem( memo: MemoEntry, sort: String, today: LocalDate, filter: String, ): PluginDataItem</ID>
+    <ID>LargeClass:MemoPlugin.kt$MemoPlugin : PluginModule</ID>
+    <ID>LongMethod:MemoPlugin.kt$MemoPlugin$internal fun addMemoForAi( request: PluginAiToolCallRequest, storage: PluginStorage?, ): PluginAiToolCallResponse</ID>
+    <ID>LongMethod:MemoPlugin.kt$MemoPlugin$internal fun parseQuickAdd(raw: String, today: LocalDate): QuickAddResult?</ID>
+    <ID>LongMethod:MemoPlugin.kt$MemoPlugin$internal fun persistMemoFromParams( storage: PluginStorage, params: Map&lt;String, String&gt;, ): Pair&lt;MemoEntry?, String?&gt;</ID>
+    <ID>LongMethod:MemoPlugin.kt$MemoPlugin$internal fun toDataItem( memo: MemoEntry, sort: String, today: LocalDate, filter: String, ): PluginDataItem</ID>
+    <ID>LongMethod:MemoSubtaskHandler.kt$internal fun MemoPlugin.loadSubtasks(context: PluginPageDataContext): PluginDataResult</ID>
+    <ID>UnusedPrivateProperty:MemoFeatureTest.kt$MemoFeatureTest$private val json = Json { ignoreUnknownKeys = true }</ID>
+  </CurrentIssues>
+</SmellBaseline>

@@ -27,7 +27,6 @@ import com.lifehub.pluginapi.PluginSchedule
 import com.lifehub.pluginapi.PluginScheduledNotification
 import com.lifehub.pluginapi.PluginScheduledTaskResult
 import com.lifehub.pluginapi.PluginStorage
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -51,239 +50,141 @@ import java.util.UUID
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
-private const val DEFAULT_PRIORITY = 3
-private const val DEFAULT_EMOJI = "📝"
-private val MEMO_EMOJIS = listOf(
-    "📝", "📌", "📚", "💼", "🏃", "🛒", "🎯", "💡", "❤️", "🍳",
-    "🧹", "🛏️", "🚿", "🧺", "🐶", "🐱", "👶", "🎓", "🏋️", "🧘",
-    "💊", "🏥", "💰", "🧾", "📞", "✈️", "🚗", "🏠", "🛠️", "🎨",
-    "🎮", "🎵", "🎬", "📷", "🌱", "🌷", "☕", "🍺", "🎁", "⭐",
-)
-
-/**
- * 任务清单（原备忘录）：
- * - 可选截止日期；未设置截止日期视为日常任务
- * - 优先级 1..5，紧急指数按截止时间与优先级计算
- * - 左滑删除到回收站、右滑完成任务，删除保留 30 天
- * - 日常任务点击一次提升一档倍率
- */
-/** 重复规则：不重复 / 每天 / 每周 / 每月。 */
-internal const val REPEAT_NONE: String = "none"
-internal const val REPEAT_DAILY: String = "daily"
-internal const val REPEAT_WEEKLY: String = "weekly"
-internal const val REPEAT_MONTHLY: String = "monthly"
-internal val REPEAT_RULES: Set<String> = setOf(
-    REPEAT_NONE,
-    REPEAT_DAILY,
-    REPEAT_WEEKLY,
-    REPEAT_MONTHLY,
-)
-
-@Serializable
-internal data class Subtask(
-    val id: String,
-    val title: String,
-    val done: Boolean = false,
-)
-
-@Serializable
-internal data class MemoEntry(
-    val id: String,
-    val title: String,
-    val body: String = "",
-    val pinned: Boolean = false,
-    val priority: Int = DEFAULT_PRIORITY,
-    val emoji: String = DEFAULT_EMOJI,
-    val deadline: String? = null,
-    val multiplier: Int = 0,
-    val completedAt: Long? = null,
-    val createdAt: Long,
-    val updatedAt: Long,
-    /** 重复规则；旧数据缺省为不重复。 */
-    val repeat: String = REPEAT_NONE,
-    /** 子任务清单；旧数据缺省为空列表。 */
-    val subtasks: List<Subtask> = emptyList(),
-    /** 单次提醒时间（毫秒时间戳）；null 表示不提醒。 */
-    val remindAt: Long? = null,
-    /** 已发送提醒的时间戳；非 null 表示本次提醒已触发，避免重复通知。 */
-    val remindedAt: Long? = null,
-    /** 重复任务完成后生成的下一期任务 ID；用于保证完成逻辑幂等。 */
-    val spawnedNextId: String? = null,
-)
-
-@Serializable
-internal data class TrashEntry(
-    val memo: MemoEntry,
-    val deletedAt: Long,
-)
-
-internal data class QuickAddResult(
-    val title: String,
-    val deadline: LocalDate?,
-    val priority: Int,
-    /** 快速添加中解析出的具体时刻（例如 18:00、9点30），可用于自动创建单次提醒。 */
-    val remindTime: LocalTime? = null,
-)
-
-/** 提醒内容模式：只提醒最高紧急、只提醒排行前 N 名、两者都要。 */
-internal const val REMINDER_MODE_URGENT_ONLY: String = "urgent_only"
-internal const val REMINDER_MODE_TOP_N: String = "top_n"
-internal const val REMINDER_MODE_URGENT_PLUS_TOP_N: String = "urgent_plus_top_n"
-internal val REMINDER_MODES: Set<String> = setOf(
-    REMINDER_MODE_URGENT_ONLY,
-    REMINDER_MODE_TOP_N,
-    REMINDER_MODE_URGENT_PLUS_TOP_N,
-)
-
-/** 每日提醒生效日：每天 / 仅工作日（周一至周五） / 仅周末（周六、周日）。 */
-internal const val REMINDER_DAYS_EVERYDAY: String = "everyday"
-internal const val REMINDER_DAYS_WEEKDAYS: String = "weekdays"
-internal const val REMINDER_DAYS_WEEKENDS: String = "weekends"
-internal val REMINDER_DAYS_OPTIONS: Set<String> = setOf(
-    REMINDER_DAYS_EVERYDAY,
-    REMINDER_DAYS_WEEKDAYS,
-    REMINDER_DAYS_WEEKENDS,
-)
-
-/** 带截止日期任务的默认单次提醒策略（作用于快速添加与 AI 添加）。 */
-internal const val DEFAULT_TASK_REMIND_NONE: String = "none"
-internal const val DEFAULT_TASK_REMIND_SAME_DAY: String = "same_day"
-internal const val DEFAULT_TASK_REMIND_DAY_BEFORE: String = "day_before"
-internal val DEFAULT_TASK_REMIND_OPTIONS: Set<String> = setOf(
-    DEFAULT_TASK_REMIND_NONE,
-    DEFAULT_TASK_REMIND_SAME_DAY,
-    DEFAULT_TASK_REMIND_DAY_BEFORE,
-)
-
-/** 任务编辑页单次提醒快捷选项。 */
-internal const val REMIND_PRESET_NONE: String = "none"
-internal const val REMIND_PRESET_DEADLINE_DAY: String = "deadline_day"
-internal const val REMIND_PRESET_DEADLINE_BEFORE_1D: String = "deadline_before_1d"
-internal const val REMIND_PRESET_TODAY_EVENING: String = "today_evening"
-internal const val REMIND_PRESET_TOMORROW_MORNING: String = "tomorrow_morning"
-internal const val REMIND_PRESET_CUSTOM: String = "custom"
-internal val REMIND_PRESETS: Set<String> = setOf(
-    REMIND_PRESET_NONE,
-    REMIND_PRESET_DEADLINE_DAY,
-    REMIND_PRESET_DEADLINE_BEFORE_1D,
-    REMIND_PRESET_TODAY_EVENING,
-    REMIND_PRESET_TOMORROW_MORNING,
-    REMIND_PRESET_CUSTOM,
-)
-
-/** 插件设置；保存在独立集合，单条记录 id 固定为 default。 */
-@Serializable
-internal data class MemoSettings(
-    val enabled: Boolean = false,
-    val hour: Int = 9,
-    val minute: Int = 0,
-    val mode: String = REMINDER_MODE_URGENT_PLUS_TOP_N,
-    val topN: Int = 3,
-    /** 逾期任务自动完成：下次读取任务时把已过截止日期的未完成任务标记为已完成。 */
-    val autoCompleteOverdue: Boolean = false,
-    /** 最近一次每日提醒实际发送的本地日期（YYYY-MM-DD），避免与任务提醒合并调度时重复通知。 */
-    val lastDailyFiredDate: String? = null,
-    /** 每日提醒生效日期（每天 / 仅工作日 / 仅周末）；旧数据缺省为每天。 */
-    val scheduleDays: String = REMINDER_DAYS_EVERYDAY,
-    /** 新建带截止日期任务时的默认单次提醒（不自动提醒 / 截止当天 / 提前 1 天）。 */
-    val defaultTaskRemind: String = DEFAULT_TASK_REMIND_NONE,
-)
-
-internal val MemoEntry.deadlineDate: LocalDate?
-    get() = deadline
-        ?.takeIf { it.isNotBlank() }
-        ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-
-internal val MemoEntry.isDaily: Boolean
-    get() = deadlineDate == null
-
-internal fun normalizeRepeat(value: String?): String =
-    value?.takeIf { it in REPEAT_RULES } ?: REPEAT_NONE
-
-internal val MemoEntry.subtaskTotal: Int
-    get() = subtasks.size
-
-internal val MemoEntry.subtaskDone: Int
-    get() = subtasks.count { it.done }
-
-internal val MemoEntry.subtaskProgress: Float?
-    get() = if (subtasks.isEmpty()) null else subtaskDone.toFloat() / subtasks.size
 
 object MemoPlugin : PluginModule {
+
     const val PLUGIN_ID: String = "com.lifehub.plugin.memo"
 
     override val pluginId: String = PLUGIN_ID
+
     const val SOURCE_ENTRIES: String = "memo_entries"
+
     const val SOURCE_TRASH: String = "memo_trash"
+
     const val SOURCE_SUMMARY: String = "memo_summary"
+
     const val SOURCE_SEARCH: String = "memo_search"
+
     const val SOURCE_SETTINGS: String = "memo_settings"
+
     const val SOURCE_SUBTASKS: String = "memo_subtasks"
 
     const val SORT_URGENCY: String = "urgency"
+
     const val SORT_RECENT: String = "recent"
 
     const val AI_TOOL_SEARCH_MEMOS: String = "search_memos"
+
     const val AI_TOOL_ADD_MEMO: String = "add_memo"
 
     const val FILTER_ALL: String = "all"
+
     const val FILTER_TODAY: String = "today"
+
     const val FILTER_WEEK: String = "week"
+
     const val FILTER_OVERDUE: String = "overdue"
+
     const val FILTER_DAILY: String = "daily"
 
     const val TRASH_RETENTION_DAYS: Long = 30
 
-    private const val COLLECTION = "memos"
-    private const val TRASH_COLLECTION = "memos_trash"
-    private const val SETTINGS_COLLECTION = "memo_settings"
-    private const val SETTINGS_RECORD_ID = "default"
-    private const val REMINDER_MAX_TOP_N = 5
-    private const val REMINDER_MAX_ITEMS = 10
-    private const val SUBTASK_MAX_COUNT = 50
-    private const val SUBTASK_TITLE_MAX_LENGTH = 100
-    private val DEFAULT_REMINDER_TIME: LocalTime = LocalTime.of(9, 0)
-    private val EVENING_REMINDER_TIME: LocalTime = LocalTime.of(19, 0)
+    internal const val COLLECTION = "memos"
+
+    internal const val TRASH_COLLECTION = "memos_trash"
+
+    internal const val SETTINGS_COLLECTION = "memo_settings"
+
+    internal const val SETTINGS_RECORD_ID = "default"
+
+    internal const val REMINDER_MAX_TOP_N = 5
+
+    internal const val REMINDER_MAX_ITEMS = 10
+
+    internal const val SUBTASK_MAX_COUNT = 50
+
+    internal const val SUBTASK_TITLE_MAX_LENGTH = 100
+
+    internal val DEFAULT_REMINDER_TIME: LocalTime = LocalTime.of(9, 0)
+
+    internal val EVENING_REMINDER_TIME: LocalTime = LocalTime.of(19, 0)
+
     /** 允许新设提醒的过去容差（60 秒），避免刚选好当前分钟点保存被误拦。 */
-    private const val PAST_REMINDER_GRACE_MILLIS = 60_000L
+    internal const val PAST_REMINDER_GRACE_MILLIS = 60_000L
+
     /** 滑动完成/删除的触发阈值：行宽 40%，比宿主默认的 60% 更容易触发。 */
-    private const val SWIPE_POSITIONAL_THRESHOLD = 0.4f
-    private const val PAGE_LIST = "list"
-    private const val PAGE_EDIT = "edit"
-    private const val PAGE_TRASH = "trash"
-    private const val PAGE_SEARCH = "search"
-    private const val PAGE_SUBTASKS = "subtasks"
-    private const val PAGE_SETTINGS = "settings"
+    internal const val SWIPE_POSITIONAL_THRESHOLD = 0.4f
+
+    internal const val PAGE_LIST = "list"
+
+    internal const val PAGE_EDIT = "edit"
+
+    internal const val PAGE_TRASH = "trash"
+
+    internal const val PAGE_SEARCH = "search"
+
+    internal const val PAGE_SUBTASKS = "subtasks"
+
+    internal const val PAGE_SETTINGS = "settings"
 
     const val ACTION_SAVE: String = "$PLUGIN_ID.save"
+
     const val ACTION_QUICK_ADD: String = "$PLUGIN_ID.quick_add"
+
     const val ACTION_DISCARD: String = "$PLUGIN_ID.discard"
+
     const val ACTION_DELETE: String = "$PLUGIN_ID.delete"
+
     const val ACTION_TOGGLE_PIN: String = "$PLUGIN_ID.toggle_pin"
+
     const val ACTION_SEARCH: String = "$PLUGIN_ID.search"
+
     const val ACTION_SET_SORT: String = "$PLUGIN_ID.set_sort"
+
     const val ACTION_SET_FILTER: String = "$PLUGIN_ID.set_filter"
+
     const val ACTION_COMPLETE: String = "$PLUGIN_ID.complete"
+
     const val ACTION_REOPEN: String = "$PLUGIN_ID.reopen"
+
     const val ACTION_INCREMENT_MULTIPLIER: String = "$PLUGIN_ID.increment_multiplier"
+
     const val ACTION_RESTORE: String = "$PLUGIN_ID.restore"
+
     const val ACTION_DELETE_FOREVER: String = "$PLUGIN_ID.delete_forever"
+
     const val ACTION_EMPTY_TRASH: String = "$PLUGIN_ID.empty_trash"
+
     const val ACTION_SET_REMINDER_ENABLED: String = "$PLUGIN_ID.set_reminder_enabled"
+
     const val ACTION_SET_REMINDER_TIME: String = "$PLUGIN_ID.set_reminder_time"
+
     const val ACTION_SET_REMINDER_TIME_PRESET: String = "$PLUGIN_ID.set_reminder_time_preset"
+
     const val ACTION_SET_REMINDER_DAYS: String = "$PLUGIN_ID.set_reminder_days"
+
     const val ACTION_SET_REMINDER_MODE: String = "$PLUGIN_ID.set_reminder_mode"
+
     const val ACTION_SET_REMINDER_TOP_N: String = "$PLUGIN_ID.set_reminder_top_n"
+
     const val ACTION_SET_DEFAULT_TASK_REMIND: String = "$PLUGIN_ID.set_default_task_remind"
+
     const val ACTION_PREVIEW_REMINDER: String = "$PLUGIN_ID.preview_reminder"
+
     const val ACTION_SET_AUTO_COMPLETE_OVERDUE: String = "$PLUGIN_ID.set_auto_complete_overdue"
+
     const val ACTION_OPEN_SUBTASKS: String = "$PLUGIN_ID.open_subtasks"
+
     const val ACTION_OPEN_EDIT_FROM_SUBTASKS: String = "$PLUGIN_ID.open_edit_from_subtasks"
+
     const val ACTION_SAVE_SUBTASK: String = "$PLUGIN_ID.save_subtask"
+
     const val ACTION_TOGGLE_SUBTASK: String = "$PLUGIN_ID.toggle_subtask"
+
     const val ACTION_DELETE_SUBTASK: String = "$PLUGIN_ID.delete_subtask"
+
     const val ACTION_RESTORE_SUBTASK: String = "$PLUGIN_ID.restore_subtask"
+
     const val ACTION_MOVE_SUBTASK: String = "$PLUGIN_ID.move_subtask"
 
     /**
@@ -308,34 +209,46 @@ object MemoPlugin : PluginModule {
         ACTION_EMPTY_TRASH,
     )
 
-    private const val MAX_BODY_LENGTH = 5_000
-    /** 快速添加输入上限：解析前的原文长度，防止超长粘贴。 */
-    private const val MAX_QUICK_LENGTH = 200
-    private const val PREVIEW_LENGTH = 60
-    private const val AI_QUERY_MAX_LENGTH = 100
-    private const val AI_LIMIT_DEFAULT = 10
-    private const val AI_LIMIT_MAX = 20
-    private const val AI_BODY_PREVIEW_LENGTH = 200
-    private const val AI_RECEIPT_COLLECTION = "ai_receipts"
-    private const val AI_RECEIPT_TTL_MILLIS = 24L * 60 * 60 * 1000
-    private const val DAY_MILLIS = 24L * 60 * 60 * 1000
-    private const val TRASH_RETENTION_MILLIS = TRASH_RETENTION_DAYS * DAY_MILLIS
+    internal const val MAX_BODY_LENGTH = 5_000
 
-    private val json = Json {
+    /** 快速添加输入上限：解析前的原文长度，防止超长粘贴。 */
+    internal const val MAX_QUICK_LENGTH = 200
+
+    internal const val PREVIEW_LENGTH = 60
+
+    internal const val AI_QUERY_MAX_LENGTH = 100
+
+    internal const val AI_LIMIT_DEFAULT = 10
+
+    internal const val AI_LIMIT_MAX = 20
+
+    internal const val AI_BODY_PREVIEW_LENGTH = 200
+
+    internal const val AI_RECEIPT_COLLECTION = "ai_receipts"
+
+    internal const val AI_RECEIPT_TTL_MILLIS = 24L * 60 * 60 * 1000
+
+    internal const val DAY_MILLIS = 24L * 60 * 60 * 1000
+
+    internal const val TRASH_RETENTION_MILLIS = TRASH_RETENTION_DAYS * DAY_MILLIS
+
+    internal val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
 
-    private val monthDayFormatter = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)
-    private val trashDateFormatter = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)
+    internal val monthDayFormatter = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)
 
-    private val confirmDeleteForever = PluginConfirmDialog(
+    internal val trashDateFormatter = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)
+
+    internal val confirmDeleteForever = PluginConfirmDialog(
         title = "彻底删除",
         message = "删除后无法恢复。",
         confirmLabel = "彻底删除",
         cancelLabel = "取消",
     )
-    private val confirmEmptyTrash = PluginConfirmDialog(
+
+    internal val confirmEmptyTrash = PluginConfirmDialog(
         title = "清空回收站",
         message = "将彻底删除回收站中的所有任务，此操作无法恢复。",
         confirmLabel = "清空",
@@ -423,7 +336,7 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun searchMemosForAi(
+    internal fun searchMemosForAi(
         request: PluginAiToolCallRequest,
         storage: PluginStorage?,
     ): PluginAiToolCallResponse {
@@ -499,7 +412,7 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun addMemoForAi(
+    internal fun addMemoForAi(
         request: PluginAiToolCallRequest,
         storage: PluginStorage?,
     ): PluginAiToolCallResponse {
@@ -587,7 +500,7 @@ object MemoPlugin : PluginModule {
     }
 
     /** 写工具按 requestId 返回 24 小时内的同一结果，避免模型重试造成重复写入。 */
-    private fun readAiToolReceipt(
+    internal fun readAiToolReceipt(
         storage: PluginStorage,
         requestId: String,
     ): PluginAiToolCallResponse? {
@@ -604,7 +517,7 @@ object MemoPlugin : PluginModule {
         }.getOrNull()
     }
 
-    private fun writeAiToolReceipt(
+    internal fun writeAiToolReceipt(
         storage: PluginStorage,
         requestId: String,
         response: PluginAiToolCallResponse,
@@ -624,25 +537,19 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    @Serializable
-    private data class AiToolReceipt(
-        val createdAt: Long,
-        val responseJson: String,
-    )
-
-    private fun aiToolError(code: String, message: String): PluginAiToolCallResponse =
+    internal fun aiToolError(code: String, message: String): PluginAiToolCallResponse =
         PluginAiToolCallResponse(
             ok = false,
             error = PluginAiToolErrorPayload(code = code, message = message),
         )
 
-    private fun JsonElement?.stringValue(): String? =
+    internal fun JsonElement?.stringValue(): String? =
         (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-    private fun JsonElement?.intValue(): Int? =
+    internal fun JsonElement?.intValue(): Int? =
         (this as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
 
-    private fun save(context: PluginActionContext): PluginActionResult {
+    internal fun save(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val params = context.request.params
@@ -656,7 +563,7 @@ object MemoPlugin : PluginModule {
      * 校验并保存编辑页表单到存储；供 `save` 与 `openSubtasks`（新建/编辑自动保存草稿）共用。
      * 返回 Pair(保存后的任务, 失败原因)。
      */
-    private fun persistMemoFromParams(
+    internal fun persistMemoFromParams(
         storage: PluginStorage,
         params: Map<String, String>,
     ): Pair<MemoEntry?, String?> {
@@ -888,7 +795,7 @@ object MemoPlugin : PluginModule {
     }
 
     /** 按全局默认策略为新创建的带截止日期任务计算提醒时间；若已过当前时间则返回 null，不阻塞创建。 */
-    private fun resolveDefaultTaskRemindAt(
+    internal fun resolveDefaultTaskRemindAt(
         storage: PluginStorage,
         deadline: LocalDate?,
         nowMillis: Long,
@@ -908,7 +815,7 @@ object MemoPlugin : PluginModule {
         return candidate.takeIf { it > nowMillis }
     }
 
-    private fun parseTimeOfDay(raw: String): LocalTime? {
+    internal fun parseTimeOfDay(raw: String): LocalTime? {
         val parts = raw.split(':')
         if (parts.size != 2) return null
         val hour = parts[0].toIntOrNull() ?: return null
@@ -917,12 +824,12 @@ object MemoPlugin : PluginModule {
         return LocalTime.of(hour, minute)
     }
 
-    private fun previousReminderTime(remindAt: Long?): LocalTime? =
+    internal fun previousReminderTime(remindAt: Long?): LocalTime? =
         remindAt?.let {
             Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalTime()
         }
 
-    private fun quickAdd(context: PluginActionContext): PluginActionResult {
+    internal fun quickAdd(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val today = LocalDate.now()
@@ -984,7 +891,7 @@ object MemoPlugin : PluginModule {
     }
 
     /** 添加成功后的提示：把解析出的截止日期、提醒时间与优先级回显给用户，方便确认理解是否正确。 */
-    private fun quickAddMessage(
+    internal fun quickAddMessage(
         title: String,
         deadline: LocalDate?,
         today: LocalDate,
@@ -1010,7 +917,7 @@ object MemoPlugin : PluginModule {
         if (priority != DEFAULT_PRIORITY) append(" · 优先级 $priority")
     }
 
-    private fun discard(context: PluginActionContext): PluginActionResult {
+    internal fun discard(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val id = context.request.params["id"]?.trim().orEmpty()
@@ -1022,7 +929,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun moveToTrash(context: PluginActionContext): PluginActionResult {
+    internal fun moveToTrash(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val id = context.request.params["id"]?.trim().orEmpty()
@@ -1055,13 +962,13 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun togglePin(context: PluginActionContext): PluginActionResult =
+    internal fun togglePin(context: PluginActionContext): PluginActionResult =
         updateMemo(context, "缺少任务 ID") { memo, now ->
             memo.copy(pinned = !memo.pinned, updatedAt = now) to
                 (if (memo.pinned) "已取消置顶" else "已置顶")
         }
 
-    private fun complete(context: PluginActionContext): PluginActionResult {
+    internal fun complete(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val id = context.request.params["id"]?.trim().orEmpty()
@@ -1097,7 +1004,7 @@ object MemoPlugin : PluginModule {
      * 原任务保留为已完成记录（带 spawnedNextId），下一期任务重置子任务完成状态；
      * 重复点击完成或撤销后再次完成都不会重复生成，保证幂等。
      */
-    private fun completeTaskRecord(
+    internal fun completeTaskRecord(
         storage: PluginStorage,
         memo: MemoEntry,
         now: Long,
@@ -1123,7 +1030,7 @@ object MemoPlugin : PluginModule {
         return updatedOk
     }
 
-    private fun buildNextOccurrence(
+    internal fun buildNextOccurrence(
         memo: MemoEntry,
         repeat: String,
         now: Long,
@@ -1172,20 +1079,20 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun advanceDeadline(date: LocalDate, repeat: String): LocalDate = when (repeat) {
+    internal fun advanceDeadline(date: LocalDate, repeat: String): LocalDate = when (repeat) {
         REPEAT_DAILY -> date.plusDays(1)
         REPEAT_WEEKLY -> date.plusDays(7)
         REPEAT_MONTHLY -> date.plusMonths(1)
         else -> date
     }
 
-    private fun shiftReminderByDays(remindAt: Long, days: Long): Long {
+    internal fun shiftReminderByDays(remindAt: Long, days: Long): Long {
         val zone = ZoneId.systemDefault()
         val shifted = Instant.ofEpochMilli(remindAt).atZone(zone).toLocalDateTime().plusDays(days)
         return shifted.atZone(zone).toInstant().toEpochMilli()
     }
 
-    private fun shiftReminderByPeriod(remindAt: Long, repeat: String): Long {
+    internal fun shiftReminderByPeriod(remindAt: Long, repeat: String): Long {
         val zone = ZoneId.systemDefault()
         val original = Instant.ofEpochMilli(remindAt).atZone(zone).toLocalDateTime()
         val shifted = when (repeat) {
@@ -1197,7 +1104,7 @@ object MemoPlugin : PluginModule {
         return shifted.atZone(zone).toInstant().toEpochMilli()
     }
 
-    private fun reopen(context: PluginActionContext): PluginActionResult =
+    internal fun reopen(context: PluginActionContext): PluginActionResult =
         updateMemo(context, "缺少任务 ID") { memo, now ->
             if (memo.completedAt == null) {
                 memo to "任务尚未完成"
@@ -1206,7 +1113,7 @@ object MemoPlugin : PluginModule {
             }
         }
 
-    private fun updateMemo(
+    internal fun updateMemo(
         context: PluginActionContext,
         missingMessage: String,
         transform: (MemoEntry, Long) -> Pair<MemoEntry, String>,
@@ -1230,7 +1137,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun incrementMultiplier(context: PluginActionContext): PluginActionResult {
+    internal fun incrementMultiplier(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val id = context.request.params["id"]?.trim().orEmpty()
@@ -1254,7 +1161,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun restore(context: PluginActionContext): PluginActionResult {
+    internal fun restore(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val id = context.request.params["id"]?.trim().orEmpty()
@@ -1281,7 +1188,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun deleteForever(context: PluginActionContext): PluginActionResult {
+    internal fun deleteForever(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val id = context.request.params["id"]?.trim().orEmpty()
@@ -1293,7 +1200,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun emptyTrash(context: PluginActionContext): PluginActionResult {
+    internal fun emptyTrash(context: PluginActionContext): PluginActionResult {
         val storage = context.storage
             ?: return PluginActionResult.Failure("插件未获得私有存储授权")
         val records = storage.readAllRecords(TRASH_COLLECTION)
@@ -1301,19 +1208,19 @@ object MemoPlugin : PluginModule {
         return PluginActionResult.Refresh("回收站已清空")
     }
 
-    private fun search(context: PluginActionContext): PluginActionResult {
+    internal fun search(context: PluginActionContext): PluginActionResult {
         val query = context.request.params["query"]?.trim().orEmpty()
         if (query.isBlank()) return PluginActionResult.ShowMessage("请输入搜索关键词")
         return PluginActionResult.Navigate(PAGE_SEARCH, mapOf("query" to query))
     }
 
-    private fun setSort(context: PluginActionContext): PluginActionResult =
+    internal fun setSort(context: PluginActionContext): PluginActionResult =
         PluginActionResult.Navigate(PAGE_LIST, listParams(context.request.params))
 
-    private fun setFilter(context: PluginActionContext): PluginActionResult =
+    internal fun setFilter(context: PluginActionContext): PluginActionResult =
         PluginActionResult.Navigate(PAGE_LIST, listParams(context.request.params))
 
-    private fun loadTasks(context: PluginPageDataContext): PluginDataResult {
+    internal fun loadTasks(context: PluginPageDataContext): PluginDataResult {
         val storage = context.storage
             ?: return PluginDataResult(
                 emptyTitle = "无法加载",
@@ -1363,7 +1270,7 @@ object MemoPlugin : PluginModule {
      * 展示顺序：已完成沉底；紧急度排序时置顶优先；其余按时间分组（逾期 / 今天 / 本周 / 以后 / 日常），
      * 组内沿用 [sortTasks] 的排序，保证分组标题连续出现、不重复。
      */
-    private fun orderForDisplay(
+    internal fun orderForDisplay(
         tasks: List<MemoEntry>,
         sort: String,
         today: LocalDate,
@@ -1376,7 +1283,7 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun bucketRank(memo: MemoEntry, today: LocalDate): Int {
+    internal fun bucketRank(memo: MemoEntry, today: LocalDate): Int {
         if (memo.completedAt != null) return 5
         val deadline = memo.deadlineDate ?: return 4
         val days = ChronoUnit.DAYS.between(today, deadline)
@@ -1388,7 +1295,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun bucketTitle(memo: MemoEntry, sort: String, today: LocalDate): String {
+    internal fun bucketTitle(memo: MemoEntry, sort: String, today: LocalDate): String {
         if (memo.completedAt != null) return "已完成"
         if (sort != SORT_RECENT && memo.pinned) return "置顶"
         return when (bucketRank(memo, today)) {
@@ -1400,7 +1307,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun searchAll(context: PluginPageDataContext): PluginDataResult {
+    internal fun searchAll(context: PluginPageDataContext): PluginDataResult {
         val storage = context.storage
             ?: return PluginDataResult(
                 emptyTitle = "无法加载",
@@ -1449,7 +1356,7 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun loadSummary(context: PluginPageDataContext): PluginDataResult {
+    internal fun loadSummary(context: PluginPageDataContext): PluginDataResult {
         val storage = context.storage
             ?: return PluginDataResult(
                 emptyTitle = "无法加载",
@@ -1493,7 +1400,7 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun loadTrash(context: PluginPageDataContext): PluginDataResult {
+    internal fun loadTrash(context: PluginPageDataContext): PluginDataResult {
         val storage = context.storage
             ?: return PluginDataResult(
                 emptyTitle = "无法加载",
@@ -1515,7 +1422,7 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun purgeExpiredTrash(storage: PluginStorage, now: Long) {
+    internal fun purgeExpiredTrash(storage: PluginStorage, now: Long) {
         val cutoff = now - TRASH_RETENTION_MILLIS
         storage.readAllRecords(TRASH_COLLECTION).forEach { record ->
             val entry = runCatching {
@@ -1563,7 +1470,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun toDataItem(
+    internal fun toDataItem(
         memo: MemoEntry,
         sort: String,
         today: LocalDate,
@@ -1741,21 +1648,21 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun repeatBadgeLabel(repeat: String): String = when (repeat) {
+    internal fun repeatBadgeLabel(repeat: String): String = when (repeat) {
         REPEAT_DAILY -> "每天"
         REPEAT_WEEKLY -> "每周"
         REPEAT_MONTHLY -> "每月"
         else -> ""
     }
 
-    private fun repeatMetaLabel(repeat: String): String = when (repeat) {
+    internal fun repeatMetaLabel(repeat: String): String = when (repeat) {
         REPEAT_DAILY -> "每天重复"
         REPEAT_WEEKLY -> "每周重复"
         REPEAT_MONTHLY -> "每月重复"
         else -> ""
     }
 
-    private fun buildEditParams(
+    internal fun buildEditParams(
         memo: MemoEntry,
         filter: String,
         sort: String,
@@ -1815,7 +1722,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun weekdayShortLabel(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
+    internal fun weekdayShortLabel(dayOfWeek: DayOfWeek): String = when (dayOfWeek) {
         DayOfWeek.MONDAY -> "周一"
         DayOfWeek.TUESDAY -> "周二"
         DayOfWeek.WEDNESDAY -> "周三"
@@ -1825,7 +1732,7 @@ object MemoPlugin : PluginModule {
         DayOfWeek.SUNDAY -> "周日"
     }
 
-    private fun toTrashDataItem(trash: TrashEntry, now: Long): PluginDataItem {
+    internal fun toTrashDataItem(trash: TrashEntry, now: Long): PluginDataItem {
         val memo = trash.memo
         val preview = memo.body.replace('\n', ' ').trim()
         val deletedOn = java.time.Instant.ofEpochMilli(trash.deletedAt)
@@ -1875,13 +1782,13 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun urgencyLabel(memo: MemoEntry, today: LocalDate): String {
+    internal fun urgencyLabel(memo: MemoEntry, today: LocalDate): String {
         val score = urgencyScore(memo, today)
         if (score.isInfinite()) return "最高紧急"
         return "紧急 ${formatScore(score)}"
     }
 
-    private fun formatScore(value: Double): String {
+    internal fun formatScore(value: Double): String {
         val rounded = (value * 10).roundToInt() / 10.0
         return if (rounded % 1.0 == 0.0) {
             rounded.toInt().toString()
@@ -2023,47 +1930,15 @@ object MemoPlugin : PluginModule {
         )
     }
 
-    private fun parseQuickTimeToken(token: String): LocalTime? {
-        Regex("""^(\d{1,2}):(\d{2})$""").matchEntire(token)?.let { match ->
-            val h = match.groupValues[1].toIntOrNull() ?: return null
-            val m = match.groupValues[2].toIntOrNull() ?: return null
-            if (h in 0..23 && m in 0..59) return LocalTime.of(h, m)
-            return null
-        }
-        Regex("""^(\d{1,2})[点时](?:(\d{1,2})分?)?$""").matchEntire(token)?.let { match ->
-            val h = match.groupValues[1].toIntOrNull() ?: return null
-            val m = match.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
-            if (h in 0..23 && m in 0..59) return LocalTime.of(h, m)
-        }
-        return null
-    }
-
-    private fun parseDayOfWeek(value: String): DayOfWeek? = when (value) {
-        "一" -> DayOfWeek.MONDAY
-        "二" -> DayOfWeek.TUESDAY
-        "三" -> DayOfWeek.WEDNESDAY
-        "四" -> DayOfWeek.THURSDAY
-        "五" -> DayOfWeek.FRIDAY
-        "六" -> DayOfWeek.SATURDAY
-        "日", "天" -> DayOfWeek.SUNDAY
-        else -> null
-    }
-
-    private fun resolveMonthDay(today: LocalDate, month: Int, day: Int): LocalDate? =
-        runCatching {
-            val candidate = LocalDate.of(today.year, month, day)
-            if (candidate.isBefore(today)) candidate.plusYears(1) else candidate
-        }.getOrNull()
-
-    private fun normalizeSort(value: String?): String =
+    internal fun normalizeSort(value: String?): String =
         if (value == SORT_RECENT) SORT_RECENT else SORT_URGENCY
 
-    private fun normalizeFilter(value: String?): String = when (value) {
+    internal fun normalizeFilter(value: String?): String = when (value) {
         FILTER_ALL, FILTER_TODAY, FILTER_WEEK, FILTER_OVERDUE, FILTER_DAILY -> value
         else -> FILTER_ALL
     }
 
-    private fun matchesFilter(memo: MemoEntry, filter: String, today: LocalDate): Boolean {
+    internal fun matchesFilter(memo: MemoEntry, filter: String, today: LocalDate): Boolean {
         val deadline = memo.deadlineDate
         return when (filter) {
             FILTER_TODAY -> deadline == today || memo.isDaily
@@ -2076,7 +1951,7 @@ object MemoPlugin : PluginModule {
         }
     }
 
-    private fun listParams(params: Map<String, String>): Map<String, String> = buildMap {
+    internal fun listParams(params: Map<String, String>): Map<String, String> = buildMap {
         put("sort", normalizeSort(params["sort"]))
         put("filter", normalizeFilter(params["filter"]))
         params["query"]?.trim()?.takeIf { it.isNotBlank() }?.let { put("query", it) }
@@ -2088,299 +1963,6 @@ object MemoPlugin : PluginModule {
         val record = storage.get(SETTINGS_COLLECTION, SETTINGS_RECORD_ID) ?: return MemoSettings()
         return runCatching { json.decodeFromString<MemoSettings>(record.payload) }
             .getOrDefault(MemoSettings())
-    }
-
-    private fun saveSettings(storage: PluginStorage, settings: MemoSettings) {
-        val payload = json.encodeToString(settings)
-        if (storage.get(SETTINGS_COLLECTION, SETTINGS_RECORD_ID) == null) {
-            storage.insert(SETTINGS_COLLECTION, payload, SETTINGS_RECORD_ID)
-        } else {
-            storage.update(SETTINGS_COLLECTION, SETTINGS_RECORD_ID, payload)
-        }
-    }
-
-    /** 设置页的当前值：摘要展示真正有用的提醒状态，控件由 fieldValues 回填后各自触发动作即时保存。 */
-    private fun loadSettingsSummary(context: PluginPageDataContext): PluginDataResult {
-        val storage = context.storage
-            ?: return PluginDataResult(
-                emptyTitle = "无法加载",
-                emptyMessage = "插件未获得私有存储授权",
-                isError = true,
-            )
-        val settings = loadSettings(storage)
-        val nowMillis = System.currentTimeMillis()
-        val now = Instant.ofEpochMilli(nowMillis)
-            .atZone(ZoneId.systemDefault())
-            .toLocalDateTime()
-        val today = now.toLocalDate()
-        val tasks = readAllMemos(storage)
-        val schedule = querySchedule(storage, nowMillis)
-        val nextLabel = if (schedule.enabled && schedule.nextRunAt > 0L) {
-            formatFriendlyReminderTime(schedule.nextRunAt, today)
-        } else {
-            "未安排"
-        }
-        val pendingTaskReminders = tasks.count {
-            it.completedAt == null && it.remindAt != null && it.remindedAt == null
-        }
-        val dailyPreviewCount = if (settings.enabled) {
-            buildReminderNotification(settings, tasks, today)?.body?.lines()?.size ?: 0
-        } else {
-            0
-        }
-        val dailyExpectedLabel = when {
-            !settings.enabled -> "已关闭"
-            dailyPreviewCount == 0 -> "暂无待办"
-            else -> "$dailyPreviewCount 项待办"
-        }
-        val time = String.format(Locale.CHINA, "%02d:%02d", settings.hour, settings.minute)
-        val scheduleDays = normalizeReminderDays(settings.scheduleDays)
-        val defaultTaskRemind = normalizeDefaultTaskRemind(settings.defaultTaskRemind)
-        return PluginDataResult(
-            metrics = listOf(
-                PluginMetric(
-                    label = "下次通知",
-                    value = nextLabel,
-                    tone = if (schedule.enabled) PluginDataTone.POSITIVE else PluginDataTone.NEUTRAL,
-                ),
-                PluginMetric(
-                    label = "任务单次提醒",
-                    value = if (pendingTaskReminders > 0) "$pendingTaskReminders 项待发" else "无",
-                ),
-                PluginMetric(
-                    label = "每日提醒预计",
-                    value = dailyExpectedLabel,
-                ),
-                PluginMetric(
-                    label = "逾期自动完成",
-                    value = if (settings.autoCompleteOverdue) "已开启" else "已关闭",
-                ),
-            ),
-            fieldValues = mapOf(
-                "remindEnabled" to settings.enabled.toString(),
-                "remindDays" to scheduleDays,
-                "remindTime" to time,
-                "remindTimePreset" to time,
-                "remindMode" to settings.mode,
-                "remindTopN" to settings.topN.toString(),
-                "defaultTaskRemind" to defaultTaskRemind,
-                "autoCompleteOverdue" to settings.autoCompleteOverdue.toString(),
-            ),
-        )
-    }
-
-    private fun normalizeReminderDays(value: String?): String =
-        value?.takeIf { it in REMINDER_DAYS_OPTIONS } ?: REMINDER_DAYS_EVERYDAY
-
-    private fun normalizeDefaultTaskRemind(value: String?): String =
-        value?.takeIf { it in DEFAULT_TASK_REMIND_OPTIONS } ?: DEFAULT_TASK_REMIND_NONE
-
-    private fun reminderModeLabel(mode: String): String = when (mode) {
-        REMINDER_MODE_URGENT_ONLY -> "最高紧急"
-        REMINDER_MODE_TOP_N -> "排行前 N"
-        else -> "紧急 + 其余前 N"
-    }
-
-    private fun reminderDaysLabel(days: String): String = when (days) {
-        REMINDER_DAYS_WEEKDAYS -> "仅工作日"
-        REMINDER_DAYS_WEEKENDS -> "仅周末"
-        else -> "每天"
-    }
-
-    private fun defaultTaskRemindLabel(mode: String): String = when (mode) {
-        DEFAULT_TASK_REMIND_SAME_DAY -> "截止当天提醒"
-        DEFAULT_TASK_REMIND_DAY_BEFORE -> "提前 1 天提醒"
-        else -> "不自动提醒"
-    }
-
-    private fun matchesReminderDay(date: LocalDate, scheduleDays: String): Boolean =
-        when (normalizeReminderDays(scheduleDays)) {
-            REMINDER_DAYS_WEEKDAYS -> date.dayOfWeek != DayOfWeek.SATURDAY &&
-                date.dayOfWeek != DayOfWeek.SUNDAY
-            REMINDER_DAYS_WEEKENDS -> date.dayOfWeek == DayOfWeek.SATURDAY ||
-                date.dayOfWeek == DayOfWeek.SUNDAY
-            else -> true
-        }
-
-    private fun updateSettings(
-        context: PluginActionContext,
-        transform: (MemoSettings) -> MemoSettings,
-        message: (MemoSettings) -> String,
-    ): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val updated = transform(loadSettings(storage))
-        return runCatching {
-            saveSettings(storage, updated)
-            PluginActionResult.Refresh(message(updated))
-        }.getOrElse { error ->
-            PluginActionResult.Failure("保存提醒设置失败：${error.message ?: "未知错误"}")
-        }
-    }
-
-    private fun setReminderEnabled(context: PluginActionContext): PluginActionResult {
-        val enabled = context.request.params["remindEnabled"]?.toBooleanStrictOrNull()
-            ?: return PluginActionResult.Failure("提醒开关参数不合法")
-        return updateSettings(
-            context,
-            // 重新开启每日提醒时清掉今日已发标记，若今天的时间还没到则按新设置准时生效。
-            transform = {
-                it.copy(
-                    enabled = enabled,
-                    lastDailyFiredDate = if (enabled) null else it.lastDailyFiredDate,
-                )
-            },
-            message = { updated ->
-                if (enabled) {
-                    val now = LocalDateTime.now()
-                    val next = nextReminderRunAt(updated, now)
-                        ?.let { formatFriendlyReminderTime(it, now.toLocalDate()) }
-                    if (next != null) "已开启每日提醒 · 下次 $next" else "已开启每日提醒"
-                } else {
-                    "已关闭每日提醒"
-                }
-            },
-        )
-    }
-
-    private fun setReminderTime(context: PluginActionContext): PluginActionResult {
-        val raw = context.request.params["remindTime"]?.trim().orEmpty()
-        val parsed = parseTimeOfDay(raw)
-            ?: return PluginActionResult.Failure("提醒时间格式不正确")
-        val formatted = String.format(Locale.CHINA, "%02d:%02d", parsed.hour, parsed.minute)
-        return updateSettings(
-            context,
-            transform = {
-                it.copy(
-                    hour = parsed.hour,
-                    minute = parsed.minute,
-                    lastDailyFiredDate = null,
-                )
-            },
-            message = { "提醒时间已设为 $formatted" },
-        )
-    }
-
-    private fun setReminderTimePreset(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val raw = context.request.params["remindTimePreset"]?.trim().orEmpty()
-        val parsed = parseTimeOfDay(raw)
-            ?: return PluginActionResult.Failure("常用时段格式不正确")
-        val formatted = String.format(Locale.CHINA, "%02d:%02d", parsed.hour, parsed.minute)
-        val updated = loadSettings(storage).copy(
-            hour = parsed.hour,
-            minute = parsed.minute,
-            lastDailyFiredDate = null,
-        )
-        return runCatching {
-            saveSettings(storage, updated)
-            // 原地替换设置页并同步 remindTime，让时间选择器的显示立刻跟随预设更新。
-            PluginActionResult.Navigate(
-                PAGE_SETTINGS,
-                mapOf(
-                    "remindTime" to formatted,
-                    "remindTimePreset" to formatted,
-                ),
-            )
-        }.getOrElse { error ->
-            PluginActionResult.Failure("保存提醒时间失败：${error.message ?: "未知错误"}")
-        }
-    }
-
-    private fun setReminderDays(context: PluginActionContext): PluginActionResult {
-        val days = context.request.params["remindDays"]?.takeIf { it in REMINDER_DAYS_OPTIONS }
-            ?: return PluginActionResult.Failure("提醒频率不合法")
-        return updateSettings(
-            context,
-            transform = { it.copy(scheduleDays = days, lastDailyFiredDate = null) },
-            message = { "每日提醒频率已设为「${reminderDaysLabel(days)}」" },
-        )
-    }
-
-    private fun setReminderMode(context: PluginActionContext): PluginActionResult {
-        val mode = context.request.params["remindMode"]?.takeIf { it in REMINDER_MODES }
-            ?: return PluginActionResult.Failure("提醒内容不合法")
-        return updateSettings(
-            context,
-            transform = { it.copy(mode = mode) },
-            message = { "提醒内容已更新为「${reminderModeLabel(mode)}」" },
-        )
-    }
-
-    private fun setReminderTopN(context: PluginActionContext): PluginActionResult {
-        val topN = context.request.params["remindTopN"]?.toIntOrNull()
-            ?: return PluginActionResult.Failure("排行前几名不合法")
-        if (topN !in 1..REMINDER_MAX_TOP_N) {
-            return PluginActionResult.Failure("排行前几名必须在 1..$REMINDER_MAX_TOP_N 之间")
-        }
-        return updateSettings(
-            context,
-            transform = { it.copy(topN = topN) },
-            message = { "已设为前 $topN 名" },
-        )
-    }
-
-    private fun setDefaultTaskRemind(context: PluginActionContext): PluginActionResult {
-        val mode = context.request.params["defaultTaskRemind"]
-            ?.takeIf { it in DEFAULT_TASK_REMIND_OPTIONS }
-            ?: return PluginActionResult.Failure("默认提醒选项不合法")
-        return updateSettings(
-            context,
-            transform = { it.copy(defaultTaskRemind = mode) },
-            message = { "新建截止任务默认策略已设为「${defaultTaskRemindLabel(mode)}」" },
-        )
-    }
-
-    private fun previewReminder(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val settings = loadSettings(storage)
-        if (!settings.enabled) {
-            return PluginActionResult.ShowMessage("每日提醒尚未开启，请先打开上方开关")
-        }
-        val today = LocalDate.now()
-        val tasks = readAllMemos(storage)
-        val notification = buildReminderNotification(settings, tasks, today)
-            ?: return PluginActionResult.ShowMessage(
-                "当前没有符合条件的未完成任务，到点将静默跳过，不会打扰你",
-            )
-        return PluginActionResult.ShowMessage(
-            "【${notification.title}】\n${notification.body}",
-        )
-    }
-
-    private fun setAutoCompleteOverdue(context: PluginActionContext): PluginActionResult {
-        val enabled = context.request.params["autoCompleteOverdue"]?.toBooleanStrictOrNull()
-            ?: return PluginActionResult.Failure("逾期自动完成参数不合法")
-        return updateSettings(
-            context,
-            transform = { it.copy(autoCompleteOverdue = enabled) },
-            message = {
-                if (enabled) "已开启逾期任务自动完成" else "已关闭逾期任务自动完成"
-            },
-        )
-    }
-
-    /** 逾期任务自动完成：已过截止日期的未完成任务标记为已完成，返回处理条数。 */
-    private fun autoCompleteOverdue(storage: PluginStorage, today: LocalDate): Int {
-        if (!loadSettings(storage).autoCompleteOverdue) return 0
-        val now = System.currentTimeMillis()
-        var completed = 0
-        storage.readAllRecords(COLLECTION).forEach { record ->
-            val memo = runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrNull()
-                ?: return@forEach
-            if (memo.completedAt != null) return@forEach
-            val deadline = memo.deadlineDate ?: return@forEach
-            if (!deadline.isBefore(today)) return@forEach
-            val ok = runCatching {
-                completeTaskRecord(storage, memo, now, today)
-            }.getOrDefault(false)
-            if (ok) {
-                completed += 1
-            }
-        }
-        return completed
     }
 
     /** 下次触发时间：综合提醒频率（每天/工作日/周末）与今日是否已触发，跳过不生效日期。 */
@@ -2405,19 +1987,6 @@ object MemoPlugin : PluginModule {
             candidateDate = candidateDate.plusDays(1)
         }
         return null
-    }
-
-    private fun reminderLine(memo: MemoEntry, today: LocalDate): String {
-        val deadline = memo.deadlineDate
-        val days = deadline?.let { ChronoUnit.DAYS.between(today, it) }
-        val tag = when {
-            deadline == null -> "日常"
-            days != null && days < 0 -> "逾期 ${-days} 天"
-            days == 0L -> "今天截止"
-            days == 1L -> "明天截止"
-            else -> "还剩 $days 天"
-        }
-        return "$tag · ${memo.title}"
     }
 
     /** 按提醒模式挑选任务并生成通知内容；没有符合条件的任务时返回 null（本次不通知）。 */
@@ -2454,87 +2023,6 @@ object MemoPlugin : PluginModule {
     }
 
     // ---------- 任务级单次提醒（与每日提醒共用宿主 notification.schedule） ----------
-
-    private fun readAllMemos(storage: PluginStorage): List<MemoEntry> =
-        storage.readAllRecords(COLLECTION).mapNotNull { record ->
-            runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrNull()
-        }
-
-    /** 尚未触发的任务级提醒中最早的时间；已过期但未触发的返回 nowMillis 以尽快触发。 */
-    private fun nextTaskReminderAt(storage: PluginStorage, nowMillis: Long): Long? {
-        val earliest = readAllMemos(storage)
-            .filter { it.completedAt == null && it.remindAt != null && it.remindedAt == null }
-            .mapNotNull { it.remindAt }
-            .minOrNull()
-            ?: return null
-        return maxOf(earliest, nowMillis)
-    }
-
-    private fun isDailyReminderDue(
-        settings: MemoSettings,
-        now: LocalDateTime,
-        firedAt: Long,
-    ): Boolean {
-        if (!settings.enabled) return false
-        val today = now.toLocalDate()
-        if (!matchesReminderDay(today, settings.scheduleDays)) return false
-        if (settings.lastDailyFiredDate == today.toString()) return false
-        val scheduled = today.atTime(settings.hour, settings.minute)
-            .atZone(ZoneId.systemDefault())
-            .toInstant()
-            .toEpochMilli()
-        return firedAt >= scheduled
-    }
-
-    private fun markDueTaskReminders(
-        storage: PluginStorage,
-        tasks: List<MemoEntry>,
-        firedAt: Long,
-    ): List<MemoEntry> {
-        val due = tasks.filter { memo ->
-            memo.completedAt == null &&
-                memo.remindAt != null &&
-                memo.remindedAt == null &&
-                memo.remindAt <= firedAt
-        }
-        return due.mapNotNull { memo ->
-            val updated = memo.copy(remindedAt = firedAt, updatedAt = firedAt)
-            if (storage.update(COLLECTION, memo.id, json.encodeToString(updated))) {
-                updated
-            } else {
-                null
-            }
-        }
-    }
-
-    private fun buildTaskReminderNotification(
-        due: List<MemoEntry>,
-        today: LocalDate,
-    ): PluginScheduledNotification? {
-        if (due.isEmpty()) return null
-        val shown = due.sortedBy { it.remindAt ?: 0L }.take(REMINDER_MAX_ITEMS)
-        val title = "任务提醒 · ${due.size} 项"
-        val body = shown.joinToString("\n") { reminderLine(it, today) }
-        return PluginScheduledNotification(
-            title = title.take(PluginHostProtocol.MAX_TITLE_LENGTH),
-            body = body.take(PluginHostProtocol.MAX_BODY_LENGTH),
-        )
-    }
-
-    private fun combineNotifications(
-        taskNotification: PluginScheduledNotification?,
-        dailyNotification: PluginScheduledNotification?,
-    ): PluginScheduledNotification? = when {
-        taskNotification != null && dailyNotification != null -> PluginScheduledNotification(
-            title = "任务提醒".take(PluginHostProtocol.MAX_TITLE_LENGTH),
-            body = (taskNotification.body + "\n" + dailyNotification.body)
-                .trim()
-                .take(PluginHostProtocol.MAX_BODY_LENGTH),
-        )
-
-        taskNotification != null -> taskNotification
-        else -> dailyNotification
-    }
 
     /** 宿主查询定时任务：取每日提醒与任务级单次提醒中最早的下次触发时间。 */
     fun querySchedule(
@@ -2574,501 +2062,5 @@ object MemoPlugin : PluginModule {
         val taskNext = storage?.let { nextTaskReminderAt(it, firedAt) }
         val next = listOfNotNull(dailyNext, taskNext).minOrNull() ?: 0L
         return PluginScheduledTaskResult(notification = notification, nextRunAt = next)
-    }
-
-    // ---------- 子任务 ----------
-
-    private fun subtaskBaseParams(
-        taskId: String,
-        params: Map<String, String>,
-    ): Map<String, String> = buildMap {
-        put("id", taskId)
-        params["filter"]?.takeIf { it.isNotBlank() }?.let { put("filter", normalizeFilter(it)) }
-        params["sort"]?.takeIf { it.isNotBlank() }?.let { put("sort", normalizeSort(it)) }
-    }
-
-    private fun loadSubtasks(context: PluginPageDataContext): PluginDataResult {
-        val storage = context.storage
-            ?: return PluginDataResult(
-                emptyTitle = "无法加载",
-                emptyMessage = "插件未获得私有存储授权",
-                isError = true,
-            )
-        val taskId = context.request.params["id"]?.trim().orEmpty()
-        if (taskId.isBlank()) {
-            return PluginDataResult(
-                emptyTitle = "未选择任务",
-                emptyMessage = "请从任务列表或编辑页进入子任务管理。",
-            )
-        }
-        val record = storage.get(COLLECTION, taskId)
-            ?: return PluginDataResult(
-                emptyTitle = "任务不存在",
-                emptyMessage = "该任务可能已被删除。",
-            )
-        val memo = runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrNull()
-            ?: return PluginDataResult(
-                emptyTitle = "任务数据损坏",
-                emptyMessage = "无法读取该任务的子任务。",
-                isError = true,
-            )
-        val baseParams = subtaskBaseParams(taskId, context.request.params)
-        val requestedEditId = context.request.params["subtaskId"]?.trim().orEmpty()
-        val editingSubtask = memo.subtasks.firstOrNull { it.id == requestedEditId }
-
-        val pending = memo.subtasks.filterNot { it.done }
-        val completed = memo.subtasks.filter { it.done }
-        val items = buildList {
-            pending.forEachIndexed { index, subtask ->
-                add(
-                    toSubtaskDataItem(
-                        baseParams = baseParams,
-                        subtask = subtask,
-                        groupTitle = "待完成（${pending.size}）",
-                        indexInGroup = index,
-                        groupSize = pending.size,
-                        isEditing = editingSubtask?.id == subtask.id,
-                    ),
-                )
-            }
-            completed.forEachIndexed { index, subtask ->
-                add(
-                    toSubtaskDataItem(
-                        baseParams = baseParams,
-                        subtask = subtask,
-                        groupTitle = "已完成（${completed.size}）",
-                        indexInGroup = index,
-                        groupSize = completed.size,
-                        isEditing = editingSubtask?.id == subtask.id,
-                    ),
-                )
-            }
-        }
-
-        val allDone = memo.subtasks.isNotEmpty() && memo.subtaskDone == memo.subtaskTotal
-        val metrics = if (editingSubtask != null) {
-            listOf(
-                PluginMetric(
-                    label = "正在重命名",
-                    value = editingSubtask.title.take(20),
-                    tone = PluginDataTone.POSITIVE,
-                ),
-                PluginMetric(
-                    label = "子任务完成",
-                    value = "${memo.subtaskDone}/${memo.subtaskTotal}",
-                    ratio = memo.subtaskProgress,
-                ),
-            )
-        } else {
-            listOf(
-                PluginMetric(label = "任务", value = memo.title.take(28)),
-                PluginMetric(
-                    label = "子任务完成",
-                    value = "${memo.subtaskDone}/${memo.subtaskTotal}",
-                    ratio = memo.subtaskProgress,
-                    tone = if (allDone) PluginDataTone.POSITIVE else PluginDataTone.NEUTRAL,
-                ),
-                PluginMetric(
-                    label = "主任务",
-                    value = if (memo.completedAt != null) "已完成" else "进行中",
-                    tone = if (memo.completedAt != null) {
-                        PluginDataTone.POSITIVE
-                    } else {
-                        PluginDataTone.NEUTRAL
-                    },
-                ),
-            )
-        }
-
-        val primaryAction = when {
-            editingSubtask != null -> PluginDataAction(
-                label = "取消重命名",
-                action = PluginAction.Navigate(PAGE_SUBTASKS, baseParams),
-                emphasis = com.lifehub.pluginapi.PluginButtonEmphasis.SECONDARY,
-            )
-
-            allDone && memo.completedAt == null -> PluginDataAction(
-                label = "子任务已全完成 · 标记主任务完成",
-                action = PluginAction.Host(ACTION_COMPLETE, mapOf("id" to taskId)),
-                emphasis = com.lifehub.pluginapi.PluginButtonEmphasis.PRIMARY,
-            )
-
-            memo.completedAt != null -> PluginDataAction(
-                label = "重新打开主任务",
-                action = PluginAction.Host(ACTION_REOPEN, mapOf("id" to taskId)),
-                emphasis = com.lifehub.pluginapi.PluginButtonEmphasis.SECONDARY,
-            )
-
-            else -> null
-        }
-
-        return PluginDataResult(
-            items = items,
-            metrics = metrics,
-            primaryAction = primaryAction,
-            emptyTitle = "暂无子任务",
-            emptyMessage = "在上方输入步骤按键盘完成键即可连续添加；用分号「；」隔开可一次添加多条。",
-        )
-    }
-
-    private fun toSubtaskDataItem(
-        baseParams: Map<String, String>,
-        subtask: Subtask,
-        groupTitle: String,
-        indexInGroup: Int,
-        groupSize: Int,
-        isEditing: Boolean,
-    ): PluginDataItem {
-        val taskId = baseParams.getValue("id")
-        val itemActionParams = mapOf("id" to taskId, "subtaskId" to subtask.id)
-        val firstAction = when {
-            indexInGroup > 0 -> PluginDataAction(
-                label = "上移",
-                action = PluginAction.Host(
-                    ACTION_MOVE_SUBTASK,
-                    itemActionParams + ("direction" to "up"),
-                ),
-            )
-
-            indexInGroup < groupSize - 1 -> PluginDataAction(
-                label = "下移",
-                action = PluginAction.Host(
-                    ACTION_MOVE_SUBTASK,
-                    itemActionParams + ("direction" to "down"),
-                ),
-            )
-
-            else -> PluginDataAction(
-                label = if (subtask.done) "取消完成" else "完成",
-                action = PluginAction.Host(ACTION_TOGGLE_SUBTASK, itemActionParams),
-            )
-        }
-        return PluginDataItem(
-            id = subtask.id,
-            title = subtask.title,
-            subtitle = when {
-                isEditing -> "正在重命名…"
-                subtask.done -> "已完成"
-                else -> "待完成"
-            },
-            trailing = if (isEditing) "编辑中" else "",
-            leadingText = if (subtask.done) "☑" else "☐",
-            groupTitle = groupTitle,
-            tone = if (subtask.done || isEditing) {
-                PluginDataTone.POSITIVE
-            } else {
-                PluginDataTone.NEUTRAL
-            },
-            completed = subtask.done,
-            titleMaxLines = 2,
-            subtitleMaxLines = 1,
-            roomy = true,
-            clickAction = PluginAction.Host(ACTION_TOGGLE_SUBTASK, itemActionParams),
-            swipeRightAction = PluginDataAction(
-                label = if (subtask.done) "取消完成" else "完成",
-                action = PluginAction.Host(ACTION_TOGGLE_SUBTASK, itemActionParams),
-                swipePositionalThreshold = SWIPE_POSITIONAL_THRESHOLD,
-            ),
-            swipeLeftAction = PluginDataAction(
-                label = "删除",
-                action = PluginAction.Host(ACTION_DELETE_SUBTASK, itemActionParams),
-                swipePositionalThreshold = SWIPE_POSITIONAL_THRESHOLD,
-            ),
-            actions = listOf(
-                firstAction,
-                PluginDataAction(
-                    label = "重命名",
-                    action = PluginAction.Navigate(
-                        PAGE_SUBTASKS,
-                        baseParams + mapOf(
-                            "subtaskId" to subtask.id,
-                            "subtaskTitle" to subtask.title,
-                        ),
-                    ),
-                ),
-                PluginDataAction(
-                    label = "删除",
-                    action = PluginAction.Host(ACTION_DELETE_SUBTASK, itemActionParams),
-                ),
-            ),
-            actionsInMenu = true,
-        )
-    }
-
-    /**
-     * 从编辑页进入子任务管理：
-     * - 新建任务只要填了标题就会自动先保存再直达子任务，不再逼用户退回列表重新找任务；
-     * - 编辑已有任务时若带有表单内容，也先自动保存修改再进入，避免草稿丢失。
-     */
-    private fun openSubtasks(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val params = context.request.params
-        val taskId = params["id"]?.trim().orEmpty()
-        val hasTitleParam = !params["title"]?.trim().isNullOrEmpty()
-
-        if (taskId.isBlank()) {
-            if (!hasTitleParam) {
-                return PluginActionResult.Failure("请先填写任务标题，再管理子任务")
-            }
-            val (created, error) = persistMemoFromParams(storage, params)
-            if (error != null || created == null) {
-                return PluginActionResult.Failure(error ?: "保存任务失败")
-            }
-            return PluginActionResult.Navigate(
-                PAGE_SUBTASKS,
-                subtaskBaseParams(created.id, params),
-            )
-        }
-
-        if (storage.get(COLLECTION, taskId) == null) {
-            return PluginActionResult.Failure("任务不存在")
-        }
-        if (hasTitleParam) {
-            val (_, error) = persistMemoFromParams(storage, params)
-            if (error != null) return PluginActionResult.Failure(error)
-        }
-        return PluginActionResult.Navigate(PAGE_SUBTASKS, subtaskBaseParams(taskId, params))
-    }
-
-    private fun openEditFromSubtasks(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val taskId = context.request.params["id"]?.trim().orEmpty()
-        if (taskId.isBlank()) return PluginActionResult.Failure("缺少任务 ID")
-        val record = storage.get(COLLECTION, taskId)
-            ?: return PluginActionResult.Failure("任务不存在")
-        val memo = runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrElse {
-            return PluginActionResult.Failure("任务数据损坏")
-        }
-        val filter = normalizeFilter(context.request.params["filter"])
-        val sort = normalizeSort(context.request.params["sort"])
-        return PluginActionResult.Navigate(PAGE_EDIT, buildEditParams(memo, filter, sort))
-    }
-
-    private fun saveSubtask(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val params = context.request.params
-        val taskId = params["id"]?.trim().orEmpty()
-        if (taskId.isBlank()) return PluginActionResult.Failure("请先保存任务，再添加子任务")
-        val rawTitle = params["subtaskTitle"]?.trim().orEmpty()
-        if (rawTitle.isBlank()) return PluginActionResult.Failure("请输入子任务内容")
-        val record = storage.get(COLLECTION, taskId)
-            ?: return PluginActionResult.Failure("任务不存在")
-        val memo = runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrElse {
-            return PluginActionResult.Failure("任务数据损坏")
-        }
-        val subtaskId = params["subtaskId"]?.trim().orEmpty()
-        val now = System.currentTimeMillis()
-        return if (subtaskId.isNotBlank()) {
-            if (rawTitle.length > SUBTASK_TITLE_MAX_LENGTH) {
-                return PluginActionResult.Failure("子任务内容最多 $SUBTASK_TITLE_MAX_LENGTH 个字")
-            }
-            if (memo.subtasks.none { it.id == subtaskId }) {
-                return PluginActionResult.Failure("子任务不存在")
-            }
-            val updated = memo.copy(
-                subtasks = memo.subtasks.map {
-                    if (it.id == subtaskId) it.copy(title = rawTitle) else it
-                },
-                updatedAt = now,
-            )
-            if (storage.update(COLLECTION, taskId, json.encodeToString(updated))) {
-                // 重命名后返回只带任务上下文的页面参数，退出重命名状态。
-                PluginActionResult.Navigate(PAGE_SUBTASKS, subtaskBaseParams(taskId, params))
-            } else {
-                PluginActionResult.Failure("任务不存在")
-            }
-        } else {
-            val titles = rawTitle
-                .split('\n', '；', ';')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-            if (titles.isEmpty()) return PluginActionResult.Failure("请输入子任务内容")
-            if (titles.any { it.length > SUBTASK_TITLE_MAX_LENGTH }) {
-                return PluginActionResult.Failure("单条子任务最多 $SUBTASK_TITLE_MAX_LENGTH 个字")
-            }
-            if (memo.subtasks.size + titles.size > SUBTASK_MAX_COUNT) {
-                return PluginActionResult.Failure("子任务最多 $SUBTASK_MAX_COUNT 个")
-            }
-            val added = titles.map { text ->
-                Subtask(
-                    id = UUID.randomUUID().toString(),
-                    title = text,
-                    done = false,
-                )
-            }
-            val updated = memo.copy(subtasks = memo.subtasks + added, updatedAt = now)
-            if (storage.update(COLLECTION, taskId, json.encodeToString(updated))) {
-                val msg = if (added.size == 1) {
-                    "已添加子任务"
-                } else {
-                    "已批量添加 ${added.size} 条子任务"
-                }
-                PluginActionResult.Refresh(
-                    message = msg,
-                    clearInputIds = listOf("subtaskTitle"),
-                )
-            } else {
-                PluginActionResult.Failure("任务不存在")
-            }
-        }
-    }
-
-    private fun toggleSubtask(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val taskId = context.request.params["id"]?.trim().orEmpty()
-        val subtaskId = context.request.params["subtaskId"]?.trim().orEmpty()
-        if (taskId.isBlank() || subtaskId.isBlank()) {
-            return PluginActionResult.Failure("缺少任务或子任务 ID")
-        }
-        val record = storage.get(COLLECTION, taskId)
-            ?: return PluginActionResult.Failure("任务不存在")
-        val memo = runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrElse {
-            return PluginActionResult.Failure("任务数据损坏")
-        }
-        val target = memo.subtasks.firstOrNull { it.id == subtaskId }
-            ?: return PluginActionResult.Failure("子任务不存在")
-        val nextDone = !target.done
-        val updated = memo.copy(
-            subtasks = memo.subtasks.map {
-                if (it.id == subtaskId) it.copy(done = nextDone) else it
-            },
-            updatedAt = System.currentTimeMillis(),
-        )
-        return if (storage.update(COLLECTION, taskId, json.encodeToString(updated))) {
-            val allCompletedNow = nextDone &&
-                updated.subtasks.isNotEmpty() &&
-                updated.subtaskDone == updated.subtaskTotal &&
-                updated.completedAt == null
-            if (allCompletedNow) {
-                PluginActionResult.Refresh(
-                    message = "全部子任务已完成！",
-                    undoLabel = "完成主任务",
-                    undoAction = PluginAction.Host(ACTION_COMPLETE, mapOf("id" to taskId)),
-                )
-            } else {
-                PluginActionResult.Refresh(if (nextDone) "已勾选子任务" else "已取消勾选")
-            }
-        } else {
-            PluginActionResult.Failure("任务不存在")
-        }
-    }
-
-    private fun deleteSubtask(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val taskId = context.request.params["id"]?.trim().orEmpty()
-        val subtaskId = context.request.params["subtaskId"]?.trim().orEmpty()
-        if (taskId.isBlank() || subtaskId.isBlank()) {
-            return PluginActionResult.Failure("缺少任务或子任务 ID")
-        }
-        val record = storage.get(COLLECTION, taskId)
-            ?: return PluginActionResult.Failure("任务不存在")
-        val memo = runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrElse {
-            return PluginActionResult.Failure("任务数据损坏")
-        }
-        val removedIndex = memo.subtasks.indexOfFirst { it.id == subtaskId }
-        if (removedIndex < 0) {
-            return PluginActionResult.Failure("子任务不存在")
-        }
-        val removed = memo.subtasks[removedIndex]
-        val updated = memo.copy(
-            subtasks = memo.subtasks.filterNot { it.id == subtaskId },
-            updatedAt = System.currentTimeMillis(),
-        )
-        return if (storage.update(COLLECTION, taskId, json.encodeToString(updated))) {
-            PluginActionResult.Refresh(
-                message = "已删除子任务",
-                undoLabel = "撤销",
-                undoAction = PluginAction.Host(
-                    ACTION_RESTORE_SUBTASK,
-                    mapOf(
-                        "id" to taskId,
-                        "subtaskId" to removed.id,
-                        "subtaskTitle" to removed.title,
-                        "done" to removed.done.toString(),
-                        "index" to removedIndex.toString(),
-                    ),
-                ),
-            )
-        } else {
-            PluginActionResult.Failure("任务不存在")
-        }
-    }
-
-    private fun restoreSubtask(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val params = context.request.params
-        val taskId = params["id"]?.trim().orEmpty()
-        val subtaskId = params["subtaskId"]?.trim().orEmpty()
-        val title = params["subtaskTitle"]?.trim().orEmpty()
-        if (taskId.isBlank() || subtaskId.isBlank() || title.isBlank()) {
-            return PluginActionResult.Failure("缺少恢复子任务参数")
-        }
-        val record = storage.get(COLLECTION, taskId)
-            ?: return PluginActionResult.Failure("任务不存在")
-        val memo = runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrElse {
-            return PluginActionResult.Failure("任务数据损坏")
-        }
-        if (memo.subtasks.any { it.id == subtaskId }) {
-            return PluginActionResult.Refresh("子任务已存在")
-        }
-        if (memo.subtasks.size >= SUBTASK_MAX_COUNT) {
-            return PluginActionResult.Failure("子任务数量已达上限")
-        }
-        val done = params["done"]?.toBooleanStrictOrNull() ?: false
-        val insertIndex = (params["index"]?.toIntOrNull() ?: memo.subtasks.size)
-            .coerceIn(0, memo.subtasks.size)
-        val restored = Subtask(id = subtaskId, title = title.take(SUBTASK_TITLE_MAX_LENGTH), done = done)
-        val mutable = memo.subtasks.toMutableList()
-        mutable.add(insertIndex, restored)
-        val updated = memo.copy(subtasks = mutable, updatedAt = System.currentTimeMillis())
-        return if (storage.update(COLLECTION, taskId, json.encodeToString(updated))) {
-            PluginActionResult.Refresh("已撤销删除")
-        } else {
-            PluginActionResult.Failure("任务不存在")
-        }
-    }
-
-    private fun moveSubtask(context: PluginActionContext): PluginActionResult {
-        val storage = context.storage
-            ?: return PluginActionResult.Failure("插件未获得私有存储授权")
-        val params = context.request.params
-        val taskId = params["id"]?.trim().orEmpty()
-        val subtaskId = params["subtaskId"]?.trim().orEmpty()
-        val direction = params["direction"]?.trim().orEmpty()
-        if (taskId.isBlank() || subtaskId.isBlank() || direction !in setOf("up", "down")) {
-            return PluginActionResult.Failure("排序参数不合法")
-        }
-        val record = storage.get(COLLECTION, taskId)
-            ?: return PluginActionResult.Failure("任务不存在")
-        val memo = runCatching { json.decodeFromString<MemoEntry>(record.payload) }.getOrElse {
-            return PluginActionResult.Failure("任务数据损坏")
-        }
-        val currentIdx = memo.subtasks.indexOfFirst { it.id == subtaskId }
-        if (currentIdx < 0) return PluginActionResult.Failure("子任务不存在")
-        val target = memo.subtasks[currentIdx]
-        // 仅在同完成状态组内交换，保持与分组列表所见顺序完全一致。
-        val sameGroupIndices = memo.subtasks.indices.filter { memo.subtasks[it].done == target.done }
-        val posInGroup = sameGroupIndices.indexOf(currentIdx)
-        val swapPosInGroup = if (direction == "up") posInGroup - 1 else posInGroup + 1
-        if (swapPosInGroup !in sameGroupIndices.indices) {
-            return PluginActionResult.Refresh(if (direction == "up") "已在最前" else "已在最后")
-        }
-        val swapIdx = sameGroupIndices[swapPosInGroup]
-        val mutable = memo.subtasks.toMutableList()
-        val temp = mutable[currentIdx]
-        mutable[currentIdx] = mutable[swapIdx]
-        mutable[swapIdx] = temp
-        val updated = memo.copy(subtasks = mutable, updatedAt = System.currentTimeMillis())
-        return if (storage.update(COLLECTION, taskId, json.encodeToString(updated))) {
-            PluginActionResult.Refresh(if (direction == "up") "已上移" else "已下移")
-        } else {
-            PluginActionResult.Failure("任务不存在")
-        }
     }
 }

@@ -1,3 +1,4 @@
+import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -7,6 +8,18 @@ plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.detekt)
+}
+
+allprojects {
+    apply(plugin = "io.gitlab.arturbosch.detekt")
+    extensions.configure<DetektExtension> {
+        toolVersion = "1.23.8"
+        buildUponDefaultConfig = true
+        parallel = true
+        config.setFrom(files(rootProject.file("config/detekt/detekt.yml")))
+        baseline = file("detekt-baseline.xml")
+    }
 }
 
 // 独立构建（ADR-0016）：SDK 通过 Maven 构件解析，版本见 gradle.properties 的 lifehubSdkVersion。

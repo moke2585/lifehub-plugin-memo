@@ -29,10 +29,10 @@ jobs:
         run: python3 .github/scripts/check_versions.py --no-tag
 
       # 依赖下载撞上 Maven Central 429 或缓存过期时自动重试，避免每次都要手动重跑。
-      - name: Unit tests and package self-validation
+      - name: Detekt, lint, unit tests and package self-validation
         run: |
           for attempt in 1 2 3; do
-            if ./gradlew testDebugUnitTest --stacktrace; then
+            if ./gradlew detekt testDebugUnitTest lintDebug --stacktrace; then
               exit 0
             fi
             if [ "$attempt" -lt 3 ]; then
