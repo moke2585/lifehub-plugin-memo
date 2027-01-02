@@ -33,8 +33,8 @@ android {
         applicationId = "com.lifehub.plugin.memo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.4.1"
+        versionCode = 12
+        versionName = "1.4.2"
     }
 
     signingConfigs {
@@ -50,7 +50,12 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             isDebuggable = false
             signingConfigs.findByName("release")?.let { signingConfig = it }
         }
@@ -89,10 +94,12 @@ dependencies {
     implementation(project(":"))
     implementation("com.lifehub:plugin-api:$lifehubSdkVersion")
     implementation("com.lifehub:plugin-runtime:$lifehubSdkVersion")
+    implementation("com.lifehub:plugin-apk-kit:$lifehubSdkVersion")
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }
 
 // Robolectric 的 android-all jar 交给 Gradle 解析并离线使用：测试运行期不再从 Maven Central 下载，

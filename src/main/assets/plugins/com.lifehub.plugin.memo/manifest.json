@@ -1,7 +1,7 @@
 {
   "pluginId": "com.lifehub.plugin.memo",
   "name": "任务清单",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "description": "管理任务截止日期与优先级，支持重复任务、子任务、定时提醒与回收站。",
   "publisher": "LifeHub",
   "icon": "memo",
@@ -10,7 +10,7 @@
     "headerBgLight": "art/header_bg_light.webp",
     "headerBgDark": "art/header_bg_dark.webp"
   },
-  "minHostVersion": 12,
+  "minHostVersion": 17,
   "pluginSdkVersion": 1,
   "capabilities": [
     {
